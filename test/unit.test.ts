@@ -132,7 +132,7 @@ describe('redirect 정책', () => {
     expect(classifyRedirect('http://localhost:53122/callback')).toBe('trusted');
     expect(classifyRedirect('http://127.0.0.1:9/cb')).toBe('trusted');
     expect(classifyRedirect('https://evil.example/cb')).toBe('untrusted');
-    expect(classifyRedirect('cursor://anysphere.cursor-mcp/oauth/callback')).toBe('untrusted');
+    expect(classifyRedirect('myapp://desktop/oauth/callback')).toBe('untrusted');
     expect(classifyRedirect('http://evil.example/cb')).toBe('invalid');
     expect(classifyRedirect('javascript:alert(1)')).toBe('invalid');
     expect(classifyRedirect('https://claude.ai/api/mcp/auth_callback#x')).toBe('invalid');
@@ -161,7 +161,7 @@ describe('formActionSource', () => {
     expect(formActionSource('https://claude.ai/api/mcp/auth_callback')).toBe('https://claude.ai');
     expect(formActionSource('http://localhost:33418/callback')).toBe('http://localhost:33418');
     expect(formActionSource('http://[::1]:5000/cb')).toBe('http://[::1]:5000');
-    expect(formActionSource('cursor://anysphere.cursor-retrieval/oauth')).toBe('cursor:');
+    expect(formActionSource('myapp://desktop/oauth')).toBe('myapp:');
     expect(formActionSource('not a url')).toBeUndefined();
   });
 });

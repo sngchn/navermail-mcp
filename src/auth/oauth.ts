@@ -9,7 +9,7 @@ import { OneTimeRegistry, TokenSigner, nowSeconds, pkceS256, randomId, safeEqual
 /**
  * 1인용 OAuth 2.1 인가 서버.
  * - Dynamic Client Registration (RFC 7591)과 Client ID Metadata Document를 모두 지원해서
- *   Claude, ChatGPT, Cursor 등 MCP 표준 클라이언트가 그대로 붙어요.
+ *   Claude, ChatGPT 등 MCP 표준 클라이언트가 그대로 붙어요.
  * - 사용자 계정 대신 "연결 비밀번호" 하나로 승인해요.
  * - 클라이언트·코드·토큰을 모두 서명 토큰으로 만들어 DB가 필요 없어요.
  */
@@ -502,7 +502,7 @@ function clientIp(c: Context): string {
 
 /**
  * redirect_uri를 CSP form-action 출처로 바꿔요.
- * http(s)는 출처(https://claude.ai), 앱 스킴(cursor://…)은 스킴(cursor:)만 써요.
+ * http(s)는 출처(https://claude.ai), 앱 스킴(myapp://…)은 스킴(myapp:)만 써요.
  * 헤더에 들어가니 안전한 글자로만 된 값이 아니면 넣지 않아요.
  */
 export function formActionSource(uri: string): string | undefined {

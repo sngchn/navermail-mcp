@@ -3,14 +3,14 @@ import { fileURLToPath } from 'node:url';
 import { accessMode } from '../config.js';
 import { checkInbox } from './inbox.js';
 import { isValidEmail, normalizeEmail, normalizeAppPassword, parseEnv, updateEnv } from './envfile.js';
-import { appConfig, appFile, localFile, savePrivate } from './personal.js';
+import { appConfig, claudeConfigFile, localFile, savePrivate } from './personal.js';
 import { ask, askSecret, bold, choose, closePrompt, confirm, green, InputEndedError, red, say } from './prompt.js';
 
-type LocalApp = 'claude' | 'cursor' | 'manual';
+type LocalApp = 'claude' | 'manual';
 const launch = { command: process.execPath, args: [fileURLToPath(new URL('../stdio.js', import.meta.url)), '--personal'] };
 
 async function register(app: LocalApp) {
-  const file = app === 'manual' ? undefined : appFile(app);
+  const file = app === 'manual' ? undefined : claudeConfigFile();
   if (file) {
     try {
       const change = appConfig(file, launch);
@@ -67,7 +67,6 @@ async function quick() {
     '어디에서 사용할까요?',
     [
       ['claude', 'Claude Desktop'],
-      ['cursor', 'Cursor'],
       ['manual', 'Claude Code 또는 다른 로컬 앱'],
       ['remote', '웹·모바일용 원격 서버 (Fly.io)'],
     ],

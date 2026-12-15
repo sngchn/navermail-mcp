@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 로컬 앱(Claude Desktop, Cursor, Claude Code 등)에서 서버 배포 없이 쓰는 stdio 진입점.
+ * 로컬 앱(Claude Desktop, Claude Code 등)에서 서버 배포 없이 쓰는 stdio 진입점.
  * 내 컴퓨터에서만 실행되므로 OAuth가 필요 없어요.
  * stdout은 MCP 통신에 쓰이므로 로그는 stderr로만 남겨요.
  */

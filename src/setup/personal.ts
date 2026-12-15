@@ -18,11 +18,10 @@ export function savePrivate(file: string, text: string) {
   }
 }
 
-export function appFile(app: 'claude' | 'cursor', platform = process.platform) {
-  if (app === 'cursor') return join(homedir(), '.cursor', 'mcp.json');
+export function claudeConfigFile(platform = process.platform, appData = process.env.APPDATA) {
   if (platform === 'darwin')
     return join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
-  if (platform === 'win32' && process.env.APPDATA) return join(process.env.APPDATA, 'Claude', 'claude_desktop_config.json');
+  if (platform === 'win32' && appData) return join(appData, 'Claude', 'claude_desktop_config.json');
   return undefined;
 }
 function record(value: unknown): value is Record<string, unknown> {

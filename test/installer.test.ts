@@ -2,7 +2,7 @@ import { it, expect, vi, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, statSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appConfig, appFile, savePrivate } from '../src/setup/personal.js';
+import { appConfig, claudeConfigFile, savePrivate } from '../src/setup/personal.js';
 import { checkInbox } from '../src/setup/inbox.js';
 import { ImapFlow } from 'imapflow';
 
@@ -46,9 +46,9 @@ it('손상되었거나 동시에 바뀐 앱 설정은 덮어쓰지 않아요', (
   }
 });
 it('지원하는 앱의 사용자 설정 파일만 선택해요', () => {
-  expect(appFile('claude', 'darwin')).toMatch(/claude_desktop_config.json$/);
-  expect(appFile('claude', 'linux')).toBeUndefined();
-  expect(appFile('cursor')).toMatch(/mcp.json$/);
+  expect(claudeConfigFile('darwin')).toMatch(/claude_desktop_config.json$/);
+  expect(claudeConfigFile('linux')).toBeUndefined();
+  expect(claudeConfigFile('win32', 'AppData')).toBe(join('AppData', 'Claude', 'claude_desktop_config.json'));
 });
 function fakeLogin() {
   vi.spyOn(ImapFlow.prototype, 'connect').mockResolvedValue(undefined);

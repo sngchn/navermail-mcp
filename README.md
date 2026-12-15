@@ -8,7 +8,6 @@
   <img src="docs/apps/claude-code.png" height="32" alt="Claude Code">
   <img src="docs/apps/chatgpt-dots-logo.png" height="32" alt="ChatGPT dots">
   <img src="docs/apps/meta-muse-logo.png" height="32" alt="Meta Muse">
-  <img src="docs/apps/cursor.png" height="32" alt="Cursor">
 </p>
 
 > “이번 주에 받은 메일 중에서 내가 답해야 할 것만 골라 줘. 답장 기한이 있으면 함께 알려 줘.”
@@ -19,7 +18,7 @@
 
 ## 준비물
 
-**내 컴퓨터에서 5분 안에 첫 메일 확인하기** · Claude Desktop 또는 Cursor와 [Node.js 24](https://nodejs.org/en/download)를 설치한 뒤 시작하세요. Git과 서버 계정은 필요 없습니다.
+**내 컴퓨터에서 5분 안에 첫 메일 확인하기** · Claude Desktop과 [Node.js 24](https://nodejs.org/en/download)를 설치한 뒤 시작하세요. Git과 서버 계정은 필요 없습니다.
 
 1. [네이버 내정보](https://nid.naver.com/) → **보안설정 → 2단계 인증**을 켭니다.
 2. **2단계 인증 관리 → 애플리케이션 비밀번호**에서 새 비밀번호를 발급해 둡니다.
@@ -32,21 +31,21 @@
 Mac은 **⌘ + 스페이스**로 `터미널`을, Windows는 **시작 메뉴**에서 `명령 프롬프트`를 열고 아래 한 줄을 붙여 넣은 뒤 Enter를 누르세요.
 
 ```bash
-npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/download/v0.3.0/mcp.tgz
+npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/download/v0.3.1/mcp.tgz
 ```
 
-1. **앱 번호**를 입력하세요. Claude Desktop은 `1`, Cursor는 `2`입니다.
+1. **앱 번호**를 입력하세요. Claude Desktop은 `1`입니다.
 2. **네이버 아이디**와 방금 발급한 **애플리케이션 비밀번호**를 차례로 입력하세요. 비밀번호는 화면에 표시되지 않습니다.
 3. **받은메일함의 최근 메일 제목 한 건**이 보이면 연결 성공입니다. 읽음 표시는 그대로 유지됩니다. 받은메일함이 비어 있어도 계속 진행할 수 있습니다.
 4. 처음에는 **읽기 전용**과 **앱에 등록** 질문에서 각각 Enter를 누르세요. 기존 앱 설정은 변경 전에 백업합니다.
 
 ## AI 앱 연결
 
-**Claude Desktop(macOS·Windows)과 Cursor**는 등록을 마친 뒤 앱을 완전히 종료하고 다시 여세요. 새 대화에서 아래처럼 요청하고 메일 조회를 허용하세요.
+**Claude Desktop(macOS·Windows)**은 등록을 마친 뒤 앱을 완전히 종료하고 다시 여세요. 새 대화에서 아래처럼 요청하고 메일 조회를 허용하세요.
 
 > 네이버 받은메일함에서 가장 최근에 온 메일 한 통을 두 줄로 요약해 줘.
 
-**Claude Code나 다른 로컬 앱**은 설치할 때 `3`을 선택하고 화면에 나온 명령 또는 설정을 사용하세요.
+**Claude Code나 다른 로컬 앱**은 설치할 때 `2`를 선택하고 화면에 나온 명령 또는 설정을 사용하세요.
 
 인증 정보는 내 사용자 폴더의 `.config/navermail-mcp/local.env`에 평문으로 저장됩니다. **AI 앱에서 요청한 메일 내용은 해당 앱에 전달됩니다.** 같은 컴퓨터의 로컬 연결은 계정과 권한을 공유합니다. [업데이트 및 연결 해제](docs/reference.md#npx-설치-관리)
 
@@ -60,7 +59,7 @@ npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/down
 
 ### 웹·모바일에서 연결하기
 
-ChatGPT 등 서버 주소가 필요한 앱에서는 별도 원격 배포가 필요합니다. Fly.io 계정과 [Fly CLI](https://fly.io/docs/flyctl/install/)를 준비하고 `fly auth login`으로 로그인한 뒤 설치 명령에서 `4`를 선택하세요. 배포를 승인하면 인증 정보가 Fly.io에도 저장됩니다. 사용료가 발생할 수 있습니다.
+ChatGPT 등 서버 주소가 필요한 앱에서는 별도 원격 배포가 필요합니다. Fly.io 계정과 [Fly CLI](https://fly.io/docs/flyctl/install/)를 준비하고 `fly auth login`으로 로그인한 뒤 설치 명령에서 `3`을 선택하세요. 배포를 승인하면 인증 정보가 Fly.io에도 저장됩니다. 사용료가 발생할 수 있습니다.
 
 아래 예시에서 `your-app`을 실제 Fly 앱 이름으로 바꾸거나 설치 완료 화면의 주소를 복사하세요. 주소 끝에 **`/mcp`**가 있어야 합니다.
 

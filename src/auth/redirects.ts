@@ -27,12 +27,12 @@ export function classifyRedirect(uri: string, extraTrusted: string[] = []): Redi
   if (url.hash) return 'invalid';
   if (url.username || url.password) return 'invalid';
 
-  // 로컬 앱(Claude Code, Cursor 등)의 루프백 redirect: 포트 무관하게 허용 (RFC 8252)
+  // 로컬 앱(Claude Code 등)의 루프백 redirect: 포트 무관하게 허용 (RFC 8252)
   if (url.protocol === 'http:') {
     return LOOPBACK_HOSTS.has(url.hostname) ? 'trusted' : 'invalid';
   }
   if (url.protocol !== 'https:') {
-    // 데스크톱 앱의 커스텀 스킴(cursor:// 등)은 허용하되 신뢰 목록 밖으로 취급
+    // 데스크톱 앱의 커스텀 스킴(myapp:// 등)은 허용하되 신뢰 목록 밖으로 취급
     return /^[a-z][a-z0-9+.-]*:$/i.test(url.protocol) &&
       !['javascript:', 'data:', 'file:', 'vbscript:'].includes(url.protocol)
       ? 'untrusted'

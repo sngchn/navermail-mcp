@@ -218,7 +218,7 @@ async function setup() {
         '어디에서 쓸 건가요?',
         [
           ['remote', '원격 서버(Fly.io)에 올려서 Claude 웹·모바일, ChatGPT에서 쓰기'],
-          ['local', '내 컴퓨터에서만 쓰기 (Claude Desktop, Claude Code, Cursor)'],
+          ['local', '내 컴퓨터에서만 쓰기 (Claude Desktop, Claude Code)'],
         ],
         get('PUBLIC_URL') ? 'remote' : 'local',
       );

@@ -24,15 +24,17 @@ try {
     fixture,
     `
  import {ImapFlow} from 'imapflow';
+ Object.defineProperty(process, 'platform', {value:'darwin'});
  Object.assign(ImapFlow.prototype,{
    connect:async()=>{},mailboxOpen:async()=>({exists:1}),
    fetchOne:async()=>({envelope:{subject:'설치 확인'}}),close:()=>{}
  });`,
   );
-  mkdirSync(join(home, '.cursor'));
-  const config = join(home, '.cursor', 'mcp.json');
+  const dir = join(home, 'Library', 'Application Support', 'Claude');
+  mkdirSync(dir, {recursive:true});
+  const config = join(dir, 'claude_desktop_config.json');
   writeFileSync(config, '{"mcpServers":{"existing":{}}}');
-  const setup = run(['--import', pathToFileURL(fixture).href, cli], '2\ndummy\nexampleonly\n\ny\n');
+  const setup = run(['--import', pathToFileURL(fixture).href, cli], '1\ndummy\nexampleonly\n\ny\n');
   assert.equal(setup.status, 0, setup.stderr + setup.stdout);
   assert.match(setup.stdout + setup.stderr, /설치 확인/);
   const json = readFileSync(config, 'utf8');
@@ -48,7 +50,7 @@ try {
   } finally {
     await client.close();
   }
-  console.log('Packaged setup, first subject, Cursor registration and independent stdio restart passed.');
+  console.log('Packaged setup, first subject, Claude Desktop registration and independent stdio restart passed.');
 } finally {
   rmSync(home, { recursive: true, force: true });
 }

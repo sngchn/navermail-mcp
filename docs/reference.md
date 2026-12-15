@@ -53,7 +53,7 @@ Claude Desktop은 `claude_desktop_config.json`에 넣습니다.
 | ChatGPT, dots | 원격 (Streamable HTTP) | OAuth (DCR 또는 CIMD) | 앱 설정에 따름 |
 | Meta Muse | 원격 (Streamable HTTP) | API 키 (`MCP_STATIC_TOKEN`) | 앱 설정에 따름 |
 | Meta Muse Code | 원격 | OAuth (`muse mcp login`) 또는 API 키 | 앱 설정에 따름 |
-| Claude Desktop, Cursor (로컬) | stdio | 필요 없음 | 앱 설정에 따름 |
+| Claude Desktop (로컬) | stdio | 필요 없음 | 앱 설정에 따름 |
 
 Claude 웹에서는 커넥터 추가 메뉴를 이용합니다. Claude Code에서는 아래 명령의 주소를 바꾸고 `/mcp`에서 인증하세요.
 
