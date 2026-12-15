@@ -31,8 +31,10 @@
 Mac은 **⌘ + 스페이스**로 `터미널`을, Windows는 **시작 메뉴**에서 `명령 프롬프트`를 열고 아래 한 줄을 붙여 넣은 뒤 Enter를 누르세요.
 
 ```bash
-npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/download/v0.3.2/mcp.tgz
+npx mcp-navermail
 ```
+
+처음 실행할 때 `Ok to proceed?`가 나오면 패키지 이름이 `mcp-navermail`인지 확인하고 `y`를 입력한 뒤 Enter를 누르세요.
 
 1. **앱 번호**를 입력하세요. Claude Desktop은 `1`입니다.
 2. **네이버 아이디**와 방금 발급한 **애플리케이션 비밀번호**를 차례로 입력하세요. 비밀번호는 화면에 표시되지 않습니다.
@@ -54,7 +56,7 @@ npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/down
 내 컴퓨터에 설치했다면 아래 명령을 실행한 뒤 AI 앱을 완전히 종료하고 다시 여세요. 계정과 메일 권한은 유지됩니다.
 
 ```bash
-npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/download/v0.3.2/mcp.tgz --update
+npx mcp-navermail --update
 ```
 
 [v0.3.0 또는 v0.3.1에서 수동으로 연결했거나 Fly.io를 사용한다면 업데이트 방법을 확인하세요.](docs/reference.md#npx-설치-관리)

@@ -14,7 +14,14 @@ const root = join(home, '.config', 'navermail-mcp', 'v' + version);
 try {
   const extract = spawnSync('tar', ['-xzf', 'release/mcp.tgz', '-C', home]);
   assert.equal(extract.status, 0);
-  const cli = join(home, 'package', 'cli.mjs');
+  const manifest = JSON.parse(readFileSync(join(home, 'package', 'package.json'), 'utf8'));
+  assert.equal(manifest.name, 'mcp-navermail');
+  assert.equal(manifest.version, version);
+  assert.deepEqual(manifest.bin, { 'mcp-navermail': 'cli.mjs' });
+  const readme = readFileSync(join(home, 'package', 'README.md'), 'utf8');
+  assert.match(readme, /^npx mcp-navermail$/m);
+  assert.match(readme, /^npx mcp-navermail --update$/m);
+  const cli = join(home, 'package', manifest.bin[manifest.name]);
   const run = (args, input = '') =>
     spawnSync(process.execPath, args, { cwd: home, env, encoding: 'utf8', input, timeout: 90000 });
   const check = run([cli, 'check']);

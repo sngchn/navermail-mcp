@@ -7,18 +7,25 @@ const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 const stage = 'release/package';
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(stage + '/server', { recursive: true });
-const { name, version, engines, license, description, repository, homepage } = pkg;
+const name = 'mcp-navermail';
+const { version, engines, license, description, repository, homepage } = pkg;
 writeFileSync(
   stage + '/package.json',
   JSON.stringify(
-    { name, version, engines, license, description, repository, homepage, bin: { 'navermail-mcp': 'cli.mjs' } },
+    { name, version, engines, license, description, repository, homepage, bin: { [name]: 'cli.mjs' } },
     null,
     2,
   ),
 );
 cpSync('bin/cli.mjs', stage + '/cli.mjs');
 cpSync('LICENSE', stage + '/LICENSE');
-cpSync('README.md', stage + '/README.md');
+// npm displays this README outside the repository.
+const repo = 'https://github.com/sngchn/navermail-mcp';
+const readme = readFileSync('README.md', 'utf8')
+  .replaceAll('src="docs/', 'src="https://raw.githubusercontent.com/sngchn/navermail-mcp/main/docs/')
+  .replaceAll('](docs/', '](' + repo + '/blob/main/docs/')
+  .replaceAll('](LICENSE)', '](' + repo + '/blob/main/LICENSE)');
+writeFileSync(stage + '/README.md', readme);
 const compiled = 'release/compiled';
 rmSync(compiled, { recursive: true, force: true });
 execFileSync(process.execPath, [process.env.npm_execpath, 'run', 'build', '--', '--outDir', compiled], { stdio: 'inherit' });

@@ -12,7 +12,7 @@ const home = join(homedir(), '.config', 'navermail-mcp');
 const root = join(home, 'v' + version);
 const args = process.argv.slice(2);
 const command = args[0] ?? 'setup';
-const help = `navermail-mcp ${version}
+const help = `mcp-navermail ${version}
   setup     처음 연결하기 (기본값)
   check     저장한 로컬 계정에서 최근 메일 한 통 확인
   stdio     AI 앱용 서버 시작

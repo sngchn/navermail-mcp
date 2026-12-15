@@ -195,6 +195,8 @@ npm run check      # 타입 검사, 테스트, 빌드
 npm run benchmark  # 가짜 메일함의 검색 및 직렬화 시간
 npm test           # 실제 네이버 계정 없이 가짜 IMAP으로 테스트
 npm run typecheck
+npm run pack:cli   # npm 공개 패키지 mcp-navermail 생성 (release/mcp.tgz)
+node scripts/smoke-cli.mjs  # 임시 폴더에서 패키지 설치 및 업데이트 확인
 npm run dev        # .env를 채운 뒤 로컬 HTTP 서버 실행
 ```
 
