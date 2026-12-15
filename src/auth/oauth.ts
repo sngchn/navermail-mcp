@@ -297,7 +297,9 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
       jti: randomId(),
       exp: nowSeconds() + CODE_TTL_SEC,
     } satisfies CodePayload);
-    return redirectWith(c, v.redirectUri, { code, state: form.state || undefined, iss: issuer });
+    // iss 파라미터(RFC 9207)는 메타데이터에 알리지 않은 채 보내면 거부하는 클라이언트가 있어 보내지 않아요
+    console.log(`[oauth] 승인 완료, ${v.client.name ?? v.client.clientId}로 돌려보냄`);
+    return redirectWith(c, v.redirectUri, { code, state: form.state || undefined });
   });
 
   // ── 토큰 발급 ───────────────────────────────────────────────
@@ -338,6 +340,7 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
         return oauthError(c, 400, 'invalid_grant', 'PKCE 검증에 실패했어요');
       }
       if (!usedCodes.consume(p.jti, p.exp)) return oauthError(c, 400, 'invalid_grant', '이미 사용한 코드예요');
+      console.log(`[oauth] 토큰 발급 (${client.name ?? 'client'})`);
       return c.json(issueTokens(client.clientId, p.sc));
     }
 
@@ -381,14 +384,23 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
     return p && p.aud === resource ? p : null;
   }
 
+  /** 토큰이 왜 거부됐는지 로그용으로 설명해요 (토큰 값은 남기지 않아요) */
+  function explainToken(token: string): string {
+    const p = signer.verify<AccessPayload>('access', token);
+    if (!p) return '서명이 맞지 않거나 만료됨 (AUTH_SECRET이 바뀌었으면 다시 연결해야 해요)';
+    if (p.aud !== resource) return `대상 주소가 달라요 (토큰 ${p.aud}, 서버 ${resource})`;
+    return '정상';
+  }
+
   const wwwAuthenticate = (error?: string) =>
     `Bearer resource_metadata="${issuer}/.well-known/oauth-protected-resource", scope="${SCOPE}"` +
     (error ? `, error="${error}"` : '');
 
-  return { app, verifyAccessToken, wwwAuthenticate, resource };
+  return { app, verifyAccessToken, explainToken, wwwAuthenticate, resource };
 }
 
 function oauthError(c: Context, status: 400 | 401, error: string, description: string) {
+  console.error(`[oauth] ${c.req.path} ${error}: ${description}`);
   c.header('Cache-Control', 'no-store');
   return c.json({ error, error_description: description }, status);
 }

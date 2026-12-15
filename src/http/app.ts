@@ -28,6 +28,13 @@ export function createApp({ config, mail, cimd }: AppOptions) {
       exposeHeaders: ['www-authenticate', 'mcp-session-id'],
     }),
   );
+  // 요청 기록: 경로와 결과만 남기고, 주소 뒤 쿼리(코드·토큰이 들어 있을 수 있어요)와 본문은 남기지 않아요
+  app.use('*', async (c, next) => {
+    const started = Date.now();
+    await next();
+    if (c.req.path === '/healthz') return;
+    console.log(`[http] ${c.req.method} ${c.req.path} ${c.res.status} ${Date.now() - started}ms`);
+  });
   app.use('/register', bodyLimit({ maxSize: 16 * 1024 }));
   app.use('/token', bodyLimit({ maxSize: 16 * 1024 }));
   app.use('/authorize', bodyLimit({ maxSize: 16 * 1024 }));
@@ -47,6 +54,7 @@ export function createApp({ config, mail, cimd }: AppOptions) {
         oauth.verifyAccessToken(token) !== null);
 
     if (!authorized) {
+      if (token) console.error(`[mcp] 토큰 거부: ${oauth.explainToken(token)}`);
       // 401 + resource_metadata 안내가 있어야 Claude·ChatGPT가 OAuth 로그인을 시작해요
       c.header('WWW-Authenticate', oauth.wwwAuthenticate(token ? 'invalid_token' : undefined));
       return c.json({ error: token ? 'invalid_token' : 'unauthorized' }, 401);
