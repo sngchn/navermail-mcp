@@ -3,12 +3,12 @@
 네이버 메일을 AI 앱에서 말로 정리할 수 있게 해 주는 MCP 서버입니다.
 
 <p>
-  <img alt="Claude" src="https://img.shields.io/badge/Claude-D97757?style=flat-square">
-  <img alt="Claude Duet" src="https://img.shields.io/badge/Claude_Duet-D97757?style=flat-square">
-  <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-D97757?style=flat-square">
-  <img alt="ChatGPT dots" src="https://img.shields.io/badge/ChatGPT_dots-10A37F?style=flat-square">
-  <img alt="Meta Muse" src="https://img.shields.io/badge/Meta_Muse-0866FF?style=flat-square">
-  <img alt="Cursor" src="https://img.shields.io/badge/Cursor-111111?style=flat-square">
+  <img src="docs/apps/claude.png" height="32" alt="Claude">
+  <img src="docs/apps/claude-duet.png" height="32" alt="Claude Duet">
+  <img src="docs/apps/claude-code.png" height="32" alt="Claude Code">
+  <img src="docs/apps/chatgpt-dots.png" height="32" alt="ChatGPT dots">
+  <img src="docs/apps/meta-muse.png" height="32" alt="Meta Muse">
+  <img src="docs/apps/cursor.png" height="32" alt="Cursor">
 </p>
 
 <p align="center">
@@ -292,3 +292,5 @@ src/
 ## 라이선스
 
 MIT
+
+앱 로고는 [LobeHub Icons](https://github.com/lobehub/lobe-icons)(MIT)에서 가져왔고, 각 로고와 이름의 상표권은 해당 회사에 있습니다.
