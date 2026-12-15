@@ -28,12 +28,17 @@
 npx mcp-navermail
 ```
 
-1. **앱 번호**를 입력하세요.
-2. **네이버 아이디**와 발급한 **애플리케이션 비밀번호**를 입력하세요.
+1. **네이버 아이디**와 발급한 **애플리케이션 비밀번호**를 입력하세요.
+2. 이 컴퓨터에 설치된 **AI 앱(MCP 클라이언트)**을 찾습니다. Claude Desktop과 Claude Code는 앱마다 "등록할까요?"에 Enter만 누르면 **자동으로 등록**됩니다. 이미 연결돼 있으면 바꿀지 먼저 묻습니다.
 
 ## AI 앱 연결
 
-**Claude Code나 다른 로컬 앱**은 설치할 때 `2`를 선택하고 화면에 나온 명령 또는 설정을 사용하세요.
+| 찾은 앱 | 설치 프로그램이 하는 일 |
+| --- | --- |
+| Claude Desktop | 설정 파일에 자동 등록합니다. 기존 설정은 백업합니다. 앱을 완전히 종료한 뒤 다시 여세요. Windows는 Microsoft Store 버전과 일반 설치 버전의 설정 위치를 모두 찾습니다 |
+| Claude Code | `claude mcp add`를 대신 실행해 자동 등록합니다. 새 세션부터 쓸 수 있습니다 |
+| ChatGPT 데스크톱·Codex | 설정 › MCP servers에 넣을 명령을 보여 줍니다. ChatGPT 데스크톱은 로컬 MCP 도구가 Chat에 보이지 않는 [알려진 문제](https://github.com/openai/codex/issues/38162)가 있어 자동 등록하지 않습니다 |
+| 찾지 못함 | 다른 앱에 직접 넣을 설정을 보여 줍니다 |
 
 인증 정보는 내 사용자 폴더의 `.config/navermail-mcp/local.env`에 평문으로 저장됩니다. **AI 앱에서 요청한 메일 내용은 해당 앱에 전달됩니다.** 같은 컴퓨터의 로컬 연결은 계정과 권한을 공유합니다. [업데이트 및 연결 해제](docs/reference.md#npx-설치-관리)
 
@@ -53,7 +58,12 @@ npx mcp-navermail --update
 
 ### 웹·모바일에서 연결하기
 
-ChatGPT 등 서버 주소가 필요한 앱에서는 별도 원격 배포가 필요합니다. Fly.io 계정과 [Fly CLI](https://fly.io/docs/flyctl/install/)를 준비하고 `fly auth login`으로 로그인한 뒤 설치 명령에서 `3`을 선택하세요. 배포를 승인하면 인증 정보가 Fly.io에도 저장됩니다. 사용료가 발생할 수 있습니다.
+ChatGPT 등 서버 주소가 필요한 앱에서는 별도 원격 배포가 필요합니다. Fly.io 계정과 [Fly CLI](https://fly.io/docs/flyctl/install/)를 준비하고 `fly auth login`으로 로그인한 뒤 아래 명령을 실행하세요.
+
+```bash
+npx mcp-navermail remote
+```
+ 배포를 승인하면 인증 정보가 Fly.io에도 저장됩니다. 사용료가 발생할 수 있습니다.
 
 아래 예시에서 `your-app`을 실제 Fly 앱 이름으로 바꾸거나 설치 완료 화면의 주소를 복사하세요. 주소 끝에 **`/mcp`**가 있어야 합니다.
 

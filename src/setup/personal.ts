@@ -18,9 +18,9 @@ export function savePrivate(file: string, text: string) {
   }
 }
 
-export function claudeConfigFile(platform = process.platform, appData = process.env.APPDATA) {
+export function claudeConfigFile(platform = process.platform, appData = process.env.APPDATA, home = homedir()) {
   if (platform === 'darwin')
-    return join(homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+    return join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
   if (platform === 'win32' && appData) return join(appData, 'Claude', 'claude_desktop_config.json');
   return undefined;
 }

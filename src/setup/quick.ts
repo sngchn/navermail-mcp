@@ -3,37 +3,78 @@ import { activate, launch } from './update.js';
 import { accessMode } from '../config.js';
 import { checkInbox } from './inbox.js';
 import { isValidEmail, normalizeEmail, normalizeAppPassword, parseEnv, updateEnv } from './envfile.js';
-import { appConfig, claudeConfigFile, localFile, savePrivate } from './personal.js';
+import { claudeCodeAddArgs, codexAddArgs, commandLine, detectApps, runCommand } from './apps.js';
+import { appConfig, localFile, savePrivate } from './personal.js';
 import { ask, askSecret, bold, choose, closePrompt, confirm, green, InputEndedError, red, say } from './prompt.js';
 
-type LocalApp = 'claude' | 'manual';
-
-async function register(app: LocalApp) {
-  const file = app === 'manual' ? undefined : claudeConfigFile();
-  if (file) {
-    try {
-      const change = appConfig(file, launch);
-      say('앱 설정 파일 ' + file);
-      if (
-        await confirm(
-          change.replacing ? '기존 naver-mail 연결을 이 설정으로 바꿀까요?' : '앱에 naver-mail을 등록할까요?',
-          !change.replacing,
-        )
-      ) {
-        const backup = change.save();
-        if (backup) say('기존 설정 백업 ' + backup);
-        say(green('등록했습니다. 앱을 완전히 종료한 뒤 다시 여세요.'));
-        return;
-      }
-    } catch (err) {
-      if (err instanceof InputEndedError) throw err;
-      say('기존 앱 설정을 자동으로 수정할 수 없습니다. 아래 항목만 수동으로 추가하세요.');
-    }
-  }
-  say('앱의 MCP 설정에서 기존 mcpServers 안에 naver-mail 항목만 추가하세요.');
+/** 설정 파일에 등록할 수 없을 때 보여 줄 항목 */
+function printManual() {
+  say('AI 앱의 MCP 설정에서 기존 mcpServers 안에 naver-mail 항목만 추가하세요.');
   say(JSON.stringify({ mcpServers: { 'naver-mail': launch } }, null, 2));
-  say('Claude Code를 사용한다면 터미널에서 이 명령을 실행하세요.');
-  say('claude mcp add --scope user naver-mail -- "' + launch.command + '" "' + launch.args[0] + '" --personal');
+}
+
+/** Claude Desktop: 설정 파일에 직접 등록 (기존 설정은 백업) */
+async function registerDesktop(file: string): Promise<boolean> {
+  try {
+    const change = appConfig(file, launch);
+    if (
+      !(await confirm(
+        change.replacing ? 'Claude Desktop의 기존 naver-mail 연결을 이 설정으로 바꿀까요?' : 'Claude Desktop에 등록할까요?',
+        !change.replacing,
+      ))
+    )
+      return false;
+    const backup = change.save();
+    if (backup) say('  기존 설정 백업 ' + backup);
+    say(green('  Claude Desktop에 등록했습니다. 앱을 완전히 종료한 뒤 다시 여세요.'));
+    return true;
+  } catch (err) {
+    if (err instanceof InputEndedError) throw err;
+    say(red('  Claude Desktop 설정 파일을 자동으로 고칠 수 없습니다. ' + file));
+    printManual();
+    return false;
+  }
+}
+
+/** Claude Code: claude mcp add 를 대신 실행 */
+async function registerClaudeCode(): Promise<boolean> {
+  const args = claudeCodeAddArgs(launch);
+  const exists = runCommand('claude', ['mcp', 'get', 'naver-mail']).status === 0;
+  if (!(await confirm(exists ? 'Claude Code의 기존 naver-mail 연결을 이 설정으로 바꿀까요?' : 'Claude Code에 등록할까요?', !exists)))
+    return false;
+  if (exists) runCommand('claude', ['mcp', 'remove', 'naver-mail', '--scope', 'user']);
+  if (runCommand('claude', args, 30_000).status === 0) {
+    say(green('  Claude Code에 등록했습니다. 새 세션부터 쓸 수 있어요.'));
+    return true;
+  }
+  say(red('  Claude Code에 등록하지 못했습니다. 터미널에서 이 명령을 실행하세요.'));
+  say('  ' + commandLine('claude', args));
+  return false;
+}
+
+/** ChatGPT 데스크톱·Codex: 로컬 MCP 도구가 Chat에 안 보이는 알려진 문제가 있어 안내만 해요 */
+function printCodexGuide() {
+  say('  ChatGPT 데스크톱은 설정 › MCP servers › 추가에서 STDIO를 고르고 아래 명령을 넣으세요.');
+  say('  ' + commandLine(launch.command, launch.args));
+  say('  Codex를 쓴다면 터미널에서: ' + commandLine('codex', codexAddArgs(launch)));
+}
+
+async function registerApps() {
+  const found = detectApps();
+  const names = [found.claudeDesktop && 'Claude Desktop', found.claudeCode && 'Claude Code', found.codex && 'ChatGPT 데스크톱·Codex'].filter(
+    Boolean,
+  );
+  say();
+  if (!names.length) {
+    say(bold('이 컴퓨터에서 AI 앱을 찾지 못했습니다.'));
+    printManual();
+    say('Claude Code를 쓴다면 터미널에서: ' + commandLine('claude', claudeCodeAddArgs(launch)));
+    return;
+  }
+  say(bold('이 컴퓨터에서 찾은 AI 앱 · ' + names.join(', ')));
+  if (found.claudeDesktop) await registerDesktop(found.claudeDesktop);
+  if (found.claudeCode) await registerClaudeCode();
+  if (found.codex) printCodexGuide();
 }
 
 async function first(email: string, pass: string) {
@@ -62,24 +103,10 @@ async function quick() {
     return;
   }
   say(bold('네이버 메일 연결'));
-  const app = await choose(
-    '어디에서 사용할까요?',
-    [
-      ['claude', 'Claude Desktop'],
-      ['manual', 'Claude Code 또는 다른 로컬 앱'],
-      ['remote', '웹·모바일용 원격 서버 (Fly.io)'],
-    ],
-    'claude',
-  );
-  if (app === 'remote') {
-    process.argv[3] = 'remote';
-    await import('./index.js');
-    return;
-  }
   say('네이버 메일 설정에서 IMAP/SMTP 사용을 켜고 2단계 인증 관리에서 앱 비밀번호를 발급하세요.');
   say('https://help.naver.com/notice/noticeView.help?lang=ko&noticeNo=22533&serviceNo=30029');
   say('로그인 후 이 터미널에 최근 메일 제목 한 건을 표시합니다. 읽음 상태는 바뀌지 않습니다.');
-  say('성공하면 인증 정보를 ' + localFile + '에 저장합니다. 이후 조회한 메일은 선택한 AI 앱에 전달됩니다.');
+  say('성공하면 인증 정보를 ' + localFile + '에 저장합니다. 이후 조회한 메일은 등록한 AI 앱에 전달됩니다.');
   let email = oldEmail;
   for (;;) {
     email = normalizeEmail(await ask('네이버 아이디 또는 메일 주소', email));
@@ -123,8 +150,10 @@ async function quick() {
     break;
   }
   activate();
-  await register(app);
+  await registerApps();
+  say();
   say(bold('AI 앱에서 “네이버 받은메일함에서 최근 메일 한 통을 요약해 줘”라고 요청하세요.'));
+  say('웹·모바일(claude.ai, chatgpt.com)에서도 쓰려면 원격 서버가 필요합니다: npx mcp-navermail remote');
 }
 
 try {

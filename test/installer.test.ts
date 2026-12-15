@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appConfig, claudeConfigFile, savePrivate } from '../src/setup/personal.js';
 import { checkInbox } from '../src/setup/inbox.js';
+import { claudeCodeAddArgs, codexAddArgs, commandLine, detectApps, windowsClaudeDirs, windowsCommand } from '../src/setup/apps.js';
 import { ImapFlow } from 'imapflow';
 
 const fixture = () => mkdtempSync(join(tmpdir(), 'mail-setup-'));
@@ -76,4 +77,63 @@ it('로그인 오류 원문을 표시하지 않아요', async () => {
   const result = await checkInbox('test@example.org', 'dummy');
   expect(result.ok).toBe(false);
   expect(JSON.stringify(result)).not.toContain('private');
+});
+
+it('설치된 AI 앱만 찾아요', () => {
+  const home = '/Users/me';
+  const desktopDir = join(home, 'Library', 'Application Support', 'Claude');
+  const none = detectApps({ platform: 'darwin', home, exists: () => false, runs: () => false });
+  expect(none).toEqual({ claudeDesktop: undefined, claudeCode: false, codex: false });
+
+  // 설정 파일이 아직 없어도 앱 폴더가 있으면 Claude Desktop으로 봐요
+  const all = detectApps({
+    platform: 'darwin',
+    home,
+    exists: (p) => p === desktopDir || p === join(home, '.codex'),
+    runs: (c) => c === 'claude',
+  });
+  expect(all.claudeDesktop).toBe(join(desktopDir, 'claude_desktop_config.json'));
+  expect(all.claudeCode).toBe(true);
+  expect(all.codex).toBe(true);
+
+  // Linux에는 Claude Desktop이 없고, codex 명령만 있어도 ChatGPT·Codex로 봐요
+  const linux = detectApps({ platform: 'linux', home, exists: () => true, runs: (c) => c === 'codex' });
+  expect(linux.claudeDesktop).toBeUndefined();
+  expect(linux.codex).toBe(true);
+});
+
+it('앱 등록 명령은 공백이 있는 경로를 따옴표로 감싸요', () => {
+  expect(claudeCodeAddArgs(command)).toEqual(['mcp', 'add', '--scope', 'user', 'naver-mail', '--', 'node', '/a b/stdio.js', '--personal']);
+  expect(commandLine('codex', codexAddArgs(command))).toBe('codex mcp add naver-mail -- node "/a b/stdio.js" --personal');
+});
+
+it('Windows에서는 Store 버전 설정 위치를 먼저 찾아요', () => {
+  const local = 'C:/Users/me/AppData/Local';
+  const roaming = 'C:/Users/me/AppData/Roaming';
+  const tree: Record<string, string[]> = {
+    [join(local, 'Claude-Data')]: ['claude_pzs8sxrjxfjjc'],
+    [join(local, 'Packages')]: ['Claude_pzs8sxrjxfjjc', 'Other_app'],
+    // 최신 빌드로 옮겨 간 예전 폴더에는 표시 파일만 남아요
+    [join(local, 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude')]: ['.user-data-left.claude_pzs8sxrjxfjjc'],
+  };
+  const list = (d: string) => tree[d] ?? [];
+  expect(windowsClaudeDirs(roaming, local, list)).toEqual([join(local, 'Claude-Data', 'claude_pzs8sxrjxfjjc'), join(roaming, 'Claude')]);
+
+  // 예전 Store 버전: Packages 안의 설정 폴더를 써요
+  const legacy: Record<string, string[]> = {
+    [join(local, 'Packages')]: ['Claude_pzs8sxrjxfjjc'],
+    [join(local, 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude')]: ['claude_desktop_config.json'],
+  };
+  const dirs = windowsClaudeDirs(roaming, local, (d) => legacy[d] ?? []);
+  expect(dirs[0]).toBe(join(local, 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude'));
+
+  // 실제로 있는 첫 폴더를 골라요. Store 버전이 없으면 일반 설치 위치
+  const found = detectApps({ platform: 'win32', appData: roaming, localAppData: local, list: () => [], exists: (p) => p === join(roaming, 'Claude'), runs: () => false });
+  expect(found.claudeDesktop).toBe(join(roaming, 'Claude', 'claude_desktop_config.json'));
+});
+
+it('Windows 명령은 공백이 있는 인자만 따옴표로 감싸요', () => {
+  expect(windowsCommand('claude', ['mcp', 'add', '--', 'C:\\Program Files\\nodejs\\node.exe', 'C:\\Users\\me\\.config\\stdio.mjs'])).toBe(
+    'claude mcp add -- "C:\\Program Files\\nodejs\\node.exe" C:\\Users\\me\\.config\\stdio.mjs',
+  );
 });
