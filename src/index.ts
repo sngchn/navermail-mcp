@@ -1,8 +1,10 @@
 import { serve } from '@hono/node-server';
 import { loadHttpConfig, loadImapConfig } from './config.js';
+import { loadDotEnv } from './env.js';
 import { createApp } from './http/app.js';
 import { createMailService } from './mail/factory.js';
 
+loadDotEnv();
 const imapConfig = loadImapConfig();
 const httpConfig = loadHttpConfig();
 const { mail, pool } = createMailService(imapConfig);

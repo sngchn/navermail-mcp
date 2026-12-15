@@ -34,6 +34,29 @@ IMAP으로 네이버 메일에 붙고, 원격 커넥터(Streamable HTTP + OAuth)
 | 폴더 목록 | LIST-STATUS로 목록과 개수를 한 번에, 5분 캐시 | 폴더마다 STATUS |
 | 인증 상태 | 서명 토큰이라 DB 없이 재시작해도 유지 | 메모리 세션 |
 
+## 빠른 시작: 질문에 답하면 설정 끝
+
+```bash
+git clone https://github.com/sngchn/navermail-mcp.git
+cd navermail-mcp
+npm install
+npm run setup
+```
+
+`npm run setup`이 하나씩 물어보고 `.env`를 대신 채워요.
+
+1. **어디서 쓸지:** 원격 서버(Fly.io) 또는 내 컴퓨터만
+2. **네이버 메일:** 메일 주소(아이디만 써도 돼요)와 애플리케이션 비밀번호. 원하면 그 자리에서 실제로 로그인해 맞는지 확인해요
+3. **원격일 때:** Fly 앱 이름, 접속 주소, 연결 비밀번호(두 번 입력). 토큰 서명용 비밀값은 자동으로 만들어요
+4. **저장과 배포:** `.env`를 내 컴퓨터에만 저장하고(권한 600), Fly CLI가 있으면 앱 만들기 → 설정값 넣기 → 배포 → 응답 확인까지 해요
+
+- 비밀번호는 입력해도 화면에 보이지 않고, 요약에서도 가려서 보여줘요.
+- 다시 실행하면 지금 값이 기본값으로 나와서 Enter만 누르면 돼요. `.env`가 없어도 Fly에 이미 저장된 비밀값은 Enter로 그대로 둘 수 있어요.
+- 코드를 업데이트한 뒤에는 `git pull && npm install && npm run deploy`로 다시 배포해요.
+- Fly 가입과 `fly auth login`은 직접 해 주세요. 설정 안내는 로그인돼 있지 않으면 거기서 멈추고 방법을 알려줘요.
+
+아래 1~4는 직접 하나씩 설정하고 싶을 때 보는 설명이에요.
+
 ## 1. 네이버 메일 준비
 
 1. **IMAP 켜기:** 네이버 메일 → 환경설정 → POP3/IMAP 설정에서 IMAP/SMTP 사용을 "사용함"으로 바꿔요.
@@ -44,7 +67,9 @@ IMAP으로 네이버 메일에 붙고, 원격 커넥터(Streamable HTTP + OAuth)
 
 ## 2. 환경 변수
 
-`.env.example`을 복사해서 채워요. 비밀번호는 코드에 넣지 말고 환경 변수(배포 서비스의 secrets)로만 넣어요.
+`npm run setup`을 쓰면 자동으로 채워져요. 직접 하려면 `.env.example`을 `.env`로 복사해서 채워요. 비밀번호는 코드에 넣지 말고 `.env`나 배포 서비스의 secrets로만 넣어요.
+
+서버는 시작할 때 프로젝트 폴더의 `.env`를 읽어요. 이미 설정된 환경 변수가 있으면 그쪽이 우선이에요.
 
 | 이름 | 필수 | 설명 |
 | --- | --- | --- |
@@ -70,6 +95,14 @@ npm install
 npm run build
 ```
 
+`npm run setup`에서 "내 컴퓨터에서만 쓰기"를 고르면 `.env`를 채우고 빌드한 뒤 아래 설정을 경로까지 채워서 보여줘요. 메일 주소와 비밀번호는 `.env`에서 읽으므로 앱 설정 파일에 적지 않아도 돼요.
+
+Claude Code:
+
+```bash
+claude mcp add naver-mail -- node /절대경로/navermail-mcp/dist/stdio.js
+```
+
 Claude Desktop의 `claude_desktop_config.json` 예시:
 
 ```json
@@ -77,21 +110,21 @@ Claude Desktop의 `claude_desktop_config.json` 예시:
   "mcpServers": {
     "naver-mail": {
       "command": "node",
-      "args": ["/절대경로/navermail-mcp/dist/stdio.js"],
-      "env": {
-        "NAVER_EMAIL": "your_id@naver.com",
-        "NAVER_APP_PASSWORD": "애플리케이션 비밀번호"
-      }
+      "args": ["/절대경로/navermail-mcp/dist/stdio.js"]
     }
   }
 }
 ```
+
+`.env` 없이 쓰고 싶으면 `"env": { "NAVER_EMAIL": "...", "NAVER_APP_PASSWORD": "..." }`를 함께 넣어도 돼요.
 
 ## 4. 원격 서버로 배포
 
 IMAP은 일반 TCP 연결이 필요해서, Node가 그대로 도는 곳이 좋아요. Vercel이나 Cloudflare Workers 같은 서버리스는 맞지 않아요.
 
 ### Fly.io
+
+`npm run setup`에서 "원격 서버"를 고르면 아래 과정을 대신 해 줘요. 직접 하려면:
 
 ```bash
 fly launch --no-deploy        # fly.toml의 app 이름을 본인 것으로
@@ -159,6 +192,8 @@ npm run dev       # .env를 채운 뒤 로컬 HTTP 서버
 ```
 src/
   config.ts           환경 변수 검증
+  env.ts              프로젝트 폴더의 .env 읽기
+  setup/              대화형 설정 안내 (npm run setup, npm run deploy)
   mail/pool.ts        IMAP 연결 재사용·재연결
   mail/service.ts     검색·읽기·이동·플래그
   mail/body.ts        본문 파트 선택, HTML → 텍스트

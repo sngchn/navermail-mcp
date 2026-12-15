@@ -6,9 +6,11 @@
  */
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { loadImapConfig } from './config.js';
+import { loadDotEnv } from './env.js';
 import { createMailService } from './mail/factory.js';
 import { createMcpServer } from './mcp/server.js';
 
+loadDotEnv();
 const { mail, pool } = createMailService(loadImapConfig());
 const server = createMcpServer(mail);
 await server.connect(new StdioServerTransport());

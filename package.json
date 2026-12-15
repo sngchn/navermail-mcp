@@ -4,6 +4,8 @@
   "description": "네이버 메일을 Claude에서 다루는 원격 MCP 서버 (IMAP, Streamable HTTP, OAuth)",
   "main": "dist/index.js",
   "scripts": {
+    "setup": "tsx src/setup/index.ts",
+    "deploy": "tsx src/setup/index.ts --deploy",
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
