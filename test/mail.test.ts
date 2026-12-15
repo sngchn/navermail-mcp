@@ -115,6 +115,19 @@ describe('MailService', () => {
     expect(last.nextOffset).toBeNull();
   });
 
+  it('정렬되지 않은 UID와 사라진 커서 경계도 중복 없이 처리해요', async () => {
+    await ctx.mail.search({});
+    const search = vi.spyOn(ctx.clients[0]!, 'search');
+    search.mockResolvedValueOnce([9, 3, 29, 6, 14]);
+    const first = await ctx.mail.search({}, { limit: 2 });
+    expect(first.items.map((m) => m.uid)).toEqual([29, 14]);
+    search.mockResolvedValueOnce([30, 9, 3, 29, 6]);
+    const second = await ctx.mail.search({}, { cursor: first.nextCursor!, limit: 3 });
+    expect(second.items.map((m) => m.uid)).toEqual([9, 6, 3]);
+    expect(second.nextCursor).toBeNull();
+    expect((await ctx.mail.search({}, { offset: 300 })).items).toEqual([]);
+  });
+
   it('보낸 사람·안 읽음·날짜 조건으로 찾아요', async () => {
     const res = await ctx.mail.search({ from: 'coupang', unread: true, since: '2026-11-10', until: '2026-11-21' });
     // 쿠팡(3의 배수) 중 홀수(안 읽음)이고 11/10~11/21: 15, 21
@@ -219,7 +232,11 @@ describe('MailService', () => {
   it('미리보기는 아무것도 옮기지 않고 개수와 예시만 보여줘요', async () => {
     const preview = await ctx.mail.trashBySearch({ from: 'coupang' }, { dryRun: true, sampleSize: 3 });
     expect(preview).toMatchObject({ dryRun: true, matchCount: 10, trashFolder: '휴지통' });
-    if (preview.dryRun) expect(preview.sample.map((m) => m.uid)).toEqual([30, 27, 24]);
+    if (preview.dryRun) {
+      expect(preview.sample.map((m) => m.uid)).toEqual([30, 27, 24]);
+      expect(preview.oldest?.uid).toBe(3);
+      expect(ctx.state.calls.fetch).toBe(1);
+    }
     expect(ctx.state.calls.move ?? 0).toBe(0);
     expect(ctx.state.folders.get('INBOX')!.messages.size).toBe(30);
   });

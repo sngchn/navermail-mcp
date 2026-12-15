@@ -215,9 +215,6 @@ export class MailService {
       const folder = await this.resolveFolder(client, criteria.folder);
       const lock = await client.getMailboxLock(folder);
       try {
-        // 1) 조건에 맞는 UID만 받아요 (본문·헤더는 아직 안 받음)
-        const uids = await this.searchUids(client, criteria);
-        // 2) 최신순 정렬 후 현재 페이지만 잘라서
         const generation = uidValidityOf(client);
         const key = fingerprint(criteria, folder, generation);
         let before = Infinity;
@@ -227,10 +224,23 @@ export class MailService {
           if (offset || extra.length || tag !== key || !Number.isSafeInteger(before) || before < 1)
             throw new MailError('검색 조건이나 폴더가 달라졌어요. 첫 페이지부터 다시 검색하세요.', 'INVALID_CURSOR');
         }
-        const sorted = uids.filter((uid) => uid < before).sort((a, b) => b - a);
-        const pageUids = sorted.slice(offset, offset + limit);
-        const more = offset + pageUids.length < sorted.length;
-        // 3) 그 페이지의 요약 정보를 FETCH 한 번으로 가져와요
+        const uids = await this.searchUids(client, criteria);
+        // SEARCH 결과가 이미 오름차순이면 전체 복사와 정렬을 생략해요. fetchSummaries가 페이지를 내림차순으로 정렬해요.
+        const ascending = uids.every((uid, i) => i === 0 || uid > uids[i - 1]!);
+        const ordered = ascending ? uids : uids.slice().sort((a, b) => a - b);
+        let end = ordered.length;
+        if (page.cursor) {
+          let lo = 0;
+          while (lo < end) {
+            const mid = Math.floor((lo + end) / 2);
+            if (ordered[mid]! < before) lo = mid + 1;
+            else end = mid;
+          }
+        }
+        end = Math.max(0, end - offset);
+        const start = Math.max(0, end - limit);
+        const pageUids = ordered.slice(start, end);
+        const more = start > 0;
         const items = await this.fetchSummaries(client, pageUids);
         return {
           folder,
@@ -238,7 +248,7 @@ export class MailService {
           total: uids.length,
           offset,
           items,
-          nextCursor: more ? key + '.' + pageUids.at(-1) : null,
+          nextCursor: more ? key + '.' + pageUids[0] : null,
           nextOffset: !page.cursor && more ? offset + pageUids.length : null,
           timeZone: this.opts.timeZone,
           order: 'uid_desc',
@@ -410,10 +420,13 @@ export class MailService {
           count <= MAX_BULK ? fingerprint({ ...criteria, folder, uidValidity: generation }, generation, trash, uids) : '';
         if (dry) {
           const size = clampInt(opts.sampleSize ?? 10, 1, 50);
-          const sample = await this.fetchSummaries(client, uids.slice(0, size));
-          const oldest = count > size ? (await this.fetchSummaries(client, [uids[count - 1]!]))[0] : undefined;
-          if (sample.length !== Math.min(size, count) || (count > size && !oldest))
+          const requested = uids.slice(0, size);
+          if (count > size) requested.push(uids[count - 1]!);
+          // 최신 예시와 가장 작은 UID를 한 번에 조회하고, 중간에 사라진 대상도 확인해요.
+          const sample = await this.fetchSummaries(client, requested);
+          if (sample.length !== requested.length || sample.some((item, i) => item.uid !== requested[i]))
             throw new MailError('조회 중 대상이 변경됐어요. 다시 미리보기 하세요.', 'PREVIEW_CHANGED');
+          const oldest = count > size ? sample.pop() : undefined;
           const entireFolder = client.mailbox && 'exists' in client.mailbox && client.mailbox.exists === count && count > 0;
           const previewToken =
             opts.allowPreviewToken !== false && count && count <= MAX_BULK && this.accessMode === 'full'
