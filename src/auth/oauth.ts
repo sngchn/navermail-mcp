@@ -123,7 +123,8 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
       try {
         const meta = await cimd.resolve(clientId);
         return { clientId, name: meta.client_name, redirectUris: meta.redirect_uris, authMethod: 'none' };
-      } catch {
+      } catch (err) {
+        console.error(`[oauth] client metadata 확인 실패 (${clientId}): ${(err as Error).message}`);
         return null;
       }
     }

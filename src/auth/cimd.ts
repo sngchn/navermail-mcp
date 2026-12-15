@@ -18,6 +18,18 @@ const MAX_BYTES = 64 * 1024;
 const TIMEOUT_MS = 5000;
 const CACHE_MS = 10 * 60_000;
 
+/**
+ * 잘 알려진 클라이언트의 메타데이터 사본.
+ * 클라이언트 쪽 CDN이 서버의 요청을 막아도(봇 차단 등) 연결이 되도록, 받아오기에 실패했을 때만 써요.
+ */
+const KNOWN_CLIENTS: Record<string, ClientMetadata> = {
+  'https://claude.ai/oauth/mcp-oauth-client-metadata': {
+    client_id: 'https://claude.ai/oauth/mcp-oauth-client-metadata',
+    client_name: 'Claude',
+    redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+  },
+};
+
 export function isCimdClientId(clientId: string): boolean {
   if (!clientId.startsWith('https://')) return false;
   try {
@@ -58,6 +70,22 @@ export class CimdResolver {
     const hit = this.cache.get(clientId);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit.meta;
 
+    try {
+      const meta = await this.fetchMetadata(clientId);
+      this.cache.set(clientId, { at: Date.now(), meta });
+      return meta;
+    } catch (err) {
+      const known = KNOWN_CLIENTS[clientId];
+      if (known) {
+        console.error(`[cimd] ${clientId} 받아오기 실패, 내장 사본 사용: ${(err as Error).message}`);
+        return known;
+      }
+      throw err;
+    }
+  }
+
+  private async fetchMetadata(clientId: string): Promise<ClientMetadata> {
+
     const url = new URL(clientId);
     const host = url.hostname.replace(/^\[|\]$/g, '');
     if (isIP(host) || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
@@ -69,7 +97,7 @@ export class CimdResolver {
     }
 
     const res = await this.fetcher(clientId, {
-      headers: { accept: 'application/json' },
+      headers: { accept: 'application/json', 'user-agent': 'navermail-mcp (+https://github.com/sngchn/navermail-mcp)' },
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -81,13 +109,11 @@ export class CimdResolver {
     if (!Array.isArray(doc.redirect_uris) || doc.redirect_uris.length === 0 || !doc.redirect_uris.every((r) => typeof r === 'string')) {
       throw new Error('client metadata에 redirect_uris가 없어요');
     }
-    const meta: ClientMetadata = {
+    return {
       client_id: doc.client_id,
       client_name: typeof doc.client_name === 'string' ? doc.client_name.slice(0, 100) : undefined,
       redirect_uris: doc.redirect_uris,
     };
-    this.cache.set(clientId, { at: Date.now(), meta });
-    return meta;
   }
 }
 

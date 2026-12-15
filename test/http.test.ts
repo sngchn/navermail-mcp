@@ -318,6 +318,30 @@ describe('CIMD (Client ID Metadata Document)', () => {
   });
 });
 
+describe('CIMD 내장 사본', () => {
+  it('Claude 메타데이터를 받아오지 못해도 내장 사본으로 승인 화면을 보여줘요', async () => {
+    const cimd = new CimdResolver(async () => new Response('blocked', { status: 403 }), async () => ['104.18.0.1']);
+    const { req } = build({}, cimd);
+    const q = new URLSearchParams({
+      response_type: 'code',
+      client_id: 'https://claude.ai/oauth/mcp-oauth-client-metadata',
+      redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+      code_challenge: pkceS256('d'.repeat(50)),
+      code_challenge_method: 'S256',
+    });
+    const page = await req(`/authorize?${q}`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain('Claude');
+  });
+
+  it('모르는 클라이언트는 받아오기에 실패하면 그대로 거부해요', async () => {
+    const cimd = new CimdResolver(async () => new Response('blocked', { status: 403 }), async () => ['104.18.0.1']);
+    const { req } = build({}, cimd);
+    const q = new URLSearchParams({ response_type: 'code', client_id: 'https://client.example/meta', redirect_uri: 'http://localhost/cb', code_challenge: 'x', code_challenge_method: 'S256' });
+    expect((await req(`/authorize?${q}`)).status).toBe(400);
+  });
+});
+
 describe('MCP 도구 (HTTP)', () => {
   it('고정 토큰으로도 접속하고, 도구마다 읽기/파괴 힌트가 붙어 있어요', async () => {
     const { req } = build();
