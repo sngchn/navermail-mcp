@@ -36,6 +36,7 @@ export function appConfig(file: string, server: { command: string; args: string[
   if (!record(servers)) throw Error('invalid servers');
   const updated = { ...config, mcpServers: { ...servers, 'naver-mail': server } };
   return {
+    current: servers['naver-mail'],
     replacing: Object.hasOwn(servers, 'naver-mail'),
     save() {
       if ((existsSync(file) ? readFileSync(file, 'utf8') : undefined) !== raw) throw Error('config changed');

@@ -18,6 +18,7 @@ const help = `navermail-mcp ${version}
   stdio     AI 앱용 서버 시작
   remote    Fly.io 설정 및 배포
   deploy    기존 Fly.io 앱에 코드만 다시 배포
+  --update  설정을 유지하고 로컬 서버 업데이트
   --version 버전 확인`;
 
 function install() {
@@ -54,6 +55,30 @@ function install() {
   }
 }
 
+async function newerRelease() {
+  const res = await fetch('https://api.github.com/repos/sngchn/navermail-mcp/releases/latest', {
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw Error('release');
+  const { tag_name: tag } = await res.json();
+  if (!/^v[0-9]+[.][0-9]+[.][0-9]+$/.test(tag)) throw Error('tag');
+  const current = version.split('.').map(Number);
+  const latest = tag.slice(1).split('.').map(Number);
+  const index = latest.findIndex((n, i) => n !== current[i]);
+  if (index < 0 || latest[index] < current[index]) return false;
+  const url = 'https://github.com/sngchn/navermail-mcp/releases/download/' + tag + '/mcp.tgz';
+  const npm = process.env.npm_execpath;
+  const useCli = npm && /npm-cli[.]js$/.test(npm);
+  const flags = ['exec', '--allow-remote=root', '--yes', '--', url, '--update'];
+  const result = spawnSync(useCli ? process.execPath : 'npm', useCli ? [npm, ...flags] : flags, {
+    stdio: 'inherit',
+    shell: !useCli && process.platform === 'win32',
+    env: { ...process.env, NAVER_MCP_UPDATE_TARGET: tag },
+  });
+  process.exitCode = result.status ?? 1;
+  return true;
+}
+
 async function main() {
   if (command === '--version' || command === '-v') {
     console.log(version);
@@ -63,7 +88,7 @@ async function main() {
     console.log(help);
     return;
   }
-  if (!['setup', 'check', 'stdio', 'remote', 'deploy'].includes(command) || args.length > 1) {
+  if (!['setup', 'check', 'stdio', 'remote', 'deploy', '--update'].includes(command) || args.length > 1) {
     console.error(help);
     process.exitCode = 1;
     return;
@@ -74,11 +99,27 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  if (command === '--update') {
+    const target = process.env.NAVER_MCP_UPDATE_TARGET;
+    if (target && target !== 'v' + version) throw Error('version mismatch');
+    try {
+      if (!target && (await newerRelease())) return;
+    } catch {
+      console.error('최신 버전을 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 잠시 후 다시 시도하세요.');
+      process.exitCode = 1;
+      return;
+    }
+  }
   try {
     install();
   } catch {
     console.error('설치하지 못했습니다. 네트워크 연결과 사용자 폴더 쓰기 권한을 확인한 뒤 다시 실행하세요.');
     process.exitCode = 1;
+    return;
+  }
+  if (command === '--update') {
+    const { updateLocal } = await import(pathToFileURL(join(root, 'dist/setup/update.js')).href);
+    updateLocal();
     return;
   }
   const entry = command === 'stdio' ? 'stdio' : command === 'deploy' || command === 'remote' ? 'setup/index' : 'setup/quick';

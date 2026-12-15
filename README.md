@@ -31,7 +31,7 @@
 Mac은 **⌘ + 스페이스**로 `터미널`을, Windows는 **시작 메뉴**에서 `명령 프롬프트`를 열고 아래 한 줄을 붙여 넣은 뒤 Enter를 누르세요.
 
 ```bash
-npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/download/v0.3.1/mcp.tgz
+npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/download/v0.3.2/mcp.tgz
 ```
 
 1. **앱 번호**를 입력하세요. Claude Desktop은 `1`입니다.
@@ -48,6 +48,16 @@ npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/down
 **Claude Code나 다른 로컬 앱**은 설치할 때 `2`를 선택하고 화면에 나온 명령 또는 설정을 사용하세요.
 
 인증 정보는 내 사용자 폴더의 `.config/navermail-mcp/local.env`에 평문으로 저장됩니다. **AI 앱에서 요청한 메일 내용은 해당 앱에 전달됩니다.** 같은 컴퓨터의 로컬 연결은 계정과 권한을 공유합니다. [업데이트 및 연결 해제](docs/reference.md#npx-설치-관리)
+
+### 업데이트
+
+내 컴퓨터에 설치했다면 아래 명령을 실행한 뒤 AI 앱을 완전히 종료하고 다시 여세요. 계정과 메일 권한은 유지됩니다.
+
+```bash
+npx --allow-remote=root -y https://github.com/sngchn/navermail-mcp/releases/download/v0.3.2/mcp.tgz --update
+```
+
+[v0.3.0 또는 v0.3.1에서 수동으로 연결했거나 Fly.io를 사용한다면 업데이트 방법을 확인하세요.](docs/reference.md#npx-설치-관리)
 
 ### 메일 정리 권한
 

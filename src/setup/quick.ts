@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { activate, launch } from './update.js';
 import { accessMode } from '../config.js';
 import { checkInbox } from './inbox.js';
 import { isValidEmail, normalizeEmail, normalizeAppPassword, parseEnv, updateEnv } from './envfile.js';
@@ -7,7 +7,6 @@ import { appConfig, claudeConfigFile, localFile, savePrivate } from './personal.
 import { ask, askSecret, bold, choose, closePrompt, confirm, green, InputEndedError, red, say } from './prompt.js';
 
 type LocalApp = 'claude' | 'manual';
-const launch = { command: process.execPath, args: [fileURLToPath(new URL('../stdio.js', import.meta.url)), '--personal'] };
 
 async function register(app: LocalApp) {
   const file = app === 'manual' ? undefined : claudeConfigFile();
@@ -123,6 +122,7 @@ async function quick() {
     savePrivate(localFile, updateEnv(previous, { NAVER_EMAIL: email, NAVER_APP_PASSWORD: pass, MAIL_ACCESS_MODE: mode }));
     break;
   }
+  activate();
   await register(app);
   say(bold('AI 앱에서 “네이버 받은메일함에서 최근 메일 한 통을 요약해 줘”라고 요청하세요.'));
 }

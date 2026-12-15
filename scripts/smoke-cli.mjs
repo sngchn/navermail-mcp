@@ -25,13 +25,14 @@ try {
     `
  import {ImapFlow} from 'imapflow';
  Object.defineProperty(process, 'platform', {value:'darwin'});
+ globalThis.fetch=async()=>({ok:true,json:async()=>({tag_name:'v${version}'})});
  Object.assign(ImapFlow.prototype,{
    connect:async()=>{},mailboxOpen:async()=>({exists:1}),
    fetchOne:async()=>({envelope:{subject:'설치 확인'}}),close:()=>{}
  });`,
   );
   const dir = join(home, 'Library', 'Application Support', 'Claude');
-  mkdirSync(dir, {recursive:true});
+  mkdirSync(dir, { recursive: true });
   const config = join(dir, 'claude_desktop_config.json');
   writeFileSync(config, '{"mcpServers":{"existing":{}}}');
   const setup = run(['--import', pathToFileURL(fixture).href, cli], '1\ndummy\nexampleonly\n\ny\n');
@@ -41,6 +42,20 @@ try {
   assert.doesNotMatch(json + setup.stdout + setup.stderr, /exampleonly/);
   const { mcpServers } = JSON.parse(json);
   assert.deepEqual(mcpServers.existing, {});
+  const base = join(home, '.config', 'navermail-mcp');
+  const local = join(base, 'local.env');
+  const original = readFileSync(local, 'utf8');
+  const old = JSON.parse(json);
+  old.mcpServers['naver-mail'].args[0] = join(base, 'v0.3.1', 'dist', 'stdio.js');
+  writeFileSync(config, JSON.stringify(old));
+  writeFileSync(join(base, 'stdio.mjs'), "throw Error('stale');");
+  const update = () => run(['--import', pathToFileURL(fixture).href, cli, '--update']);
+  const result = update();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /백업/);
+  assert.equal(readFileSync(config, 'utf8'), json);
+  assert.equal(readFileSync(local, 'utf8'), original);
+  assert.match(update().stdout, /사용 중/);
   rmSync(join(home, 'package'), { recursive: true });
   rmSync(env.npm_config_cache, { recursive: true, force: true });
   const client = new Client({ name: 'install-test', version });

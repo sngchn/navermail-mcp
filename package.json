@@ -1,6 +1,6 @@
 {
   "name": "navermail-mcp",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "개인 AI 비서에서 네이버 메일을 검색하고 정리하는 MCP 서버",
   "main": "dist/index.js",
   "scripts": {
