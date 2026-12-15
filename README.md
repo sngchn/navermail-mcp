@@ -303,4 +303,4 @@ src/
 
 MIT
 
-앱 로고는 [LobeHub Icons](https://github.com/lobehub/lobe-icons)(MIT)에서 가져왔고, 각 로고와 이름의 상표권은 해당 회사에 있습니다.
+Claude, Claude Code, Cursor 로고는 [LobeHub Icons](https://github.com/lobehub/lobe-icons)(MIT)에서 가져왔습니다. 각 로고와 이름의 상표권은 해당 회사에 있습니다.
