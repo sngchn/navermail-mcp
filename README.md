@@ -11,20 +11,45 @@
   <img src="docs/apps/cursor.png" height="32" alt="Cursor">
 </p>
 
-<p align="center">
-  <img src="docs/demo-star.png" width="640" alt="주문 메일을 찾아 별표를 달고 중요 폴더로 옮기는 예시 대화">
-</p>
+## 이렇게 쓸 수 있어요
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/demo-trash.png" alt="광고 메일을 미리 보여 주고 확인을 받은 뒤 휴지통으로 옮기는 예시 대화"></td>
-    <td width="50%"><img src="docs/demo-unread.png" alt="안 읽은 메일 중 챙길 것을 골라 주고 읽음 처리하는 예시 대화"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>여러 메일은 먼저 보여 주고, 확인받은 뒤에 옮겨요</sub></td>
-    <td align="center"><sub>안 읽은 메일 중 챙길 것만 골라요</sub></td>
-  </tr>
-</table>
+아래 대화는 모두 지어낸 예시입니다. 메일과 이름은 실제가 아닙니다.
+
+### 1. 메일을 찾아서 별표를 달고 폴더로 옮기기
+
+<img src="docs/demo-star.png" width="640" alt="주문 메일을 찾아 별표를 달고 중요 폴더로 옮기는 예시 대화">
+
+"지난주에 온 책방마루 주문 메일"처럼 보낸 사람과 날짜로 말하면 해당 메일을 찾아 줍니다. 찾은 메일에 별표를 달거나 떼고, 원하는 폴더로 옮길 수 있습니다.
+
+- 보낸 사람, 제목, 본문, 날짜로 메일 검색 (`search_emails`)
+- 별표 달기·떼기 (`mark_emails`)
+- 받은메일함, 중요 같은 폴더 사이 이동 (`move_emails`). 잘못 옮겼으면 `undo_move`로 되돌립니다
+- 필요한 권한: 일반 정리(`organize`)
+
+### 2. 광고 메일을 한 번에 휴지통으로 보내기
+
+<img src="docs/demo-trash.png" width="640" alt="광고 메일을 미리 보여 주고 확인을 받은 뒤 휴지통으로 옮기는 예시 대화">
+
+조건에 맞는 메일을 여러 통 지울 때는 바로 옮기지 않습니다. 몇 통인지와 어떤 메일인지 먼저 보여 주고, 확인을 받은 뒤에 휴지통으로 옮깁니다.
+
+- 조건에 맞는 메일 수와 예시 미리 보기 (`preview_trash_by_search`)
+- 미리 본 개수와 같을 때만 한꺼번에 휴지통으로 이동 (`trash_by_search`)
+- 메일 한 통만 지울 때는 `move_to_trash`
+- 영구 삭제는 하지 않습니다. 휴지통에서 다시 꺼낼 수 있습니다
+- 필요한 권한: 휴지통 포함(`full`)
+
+### 3. 안 읽은 메일 중 챙길 것만 골라 보기
+
+<img src="docs/demo-unread.png" width="640" alt="안 읽은 메일 중 챙길 것을 골라 주고 읽음 처리하는 예시 대화">
+
+안 읽은 메일을 훑어보고 단수 안내나 카드 명세서처럼 챙겨야 할 메일만 추려 줍니다. 본문을 읽어도 읽음 상태는 바뀌지 않아서, 읽음 처리할 메일은 직접 고를 수 있습니다.
+
+- 안 읽은 메일, 기간으로 검색 (`search_emails`)
+- 본문과 첨부파일 목록 읽기. 읽음 상태는 그대로 둡니다 (`read_email`)
+- 읽음·안 읽음 표시 바꾸기 (`mark_emails`)
+- 필요한 권한: 요약만 볼 때는 읽기 전용(`readonly`), 읽음 처리까지 하려면 일반 정리(`organize`)
+
+## 특징
 
 - 메일 검색, 읽기, 별표, 읽음 표시, 폴더 이동, 휴지통 이동
 - 원격 연결은 Streamable HTTP와 호환되는 인증 방식이 필요합니다. Claude와 Claude Duet, ChatGPT dots는 로그인(OAuth)으로, Meta Muse는 API 키로 붙고, Cursor 같은 로컬 앱은 stdio로 붙습니다
