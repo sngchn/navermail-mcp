@@ -4,10 +4,10 @@
 
 <p>
   <img src="docs/apps/claude.png" height="32" alt="Claude">
-  <img src="docs/apps/claude-duet.png" height="32" alt="Claude Duet">
+  <img src="docs/apps/claude-duet-logo.png" height="32" alt="Claude Duet">
   <img src="docs/apps/claude-code.png" height="32" alt="Claude Code">
-  <img src="docs/apps/chatgpt-dots.png" height="32" alt="ChatGPT dots">
-  <img src="docs/apps/meta-muse.png" height="32" alt="Meta Muse">
+  <img src="docs/apps/chatgpt-dots-logo.png" height="32" alt="ChatGPT dots">
+  <img src="docs/apps/meta-muse-logo.png" height="32" alt="Meta Muse">
   <img src="docs/apps/cursor.png" height="32" alt="Cursor">
 </p>
 
