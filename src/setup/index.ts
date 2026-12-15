@@ -145,12 +145,18 @@ async function waitHealthy(url: string): Promise<boolean> {
   return false;
 }
 
-function printConnectorGuide(url: string) {
+/** redeploy: npm run deploy로 다시 배포한 경우. 비밀번호를 방금 정한 게 아니라서 문구가 달라요 */
+function printConnectorGuide(url: string, { redeploy = false } = {}) {
   say();
-  say(bold('이제 Claude에 연결해요'));
+  if (redeploy) {
+    say(dim('이미 연결해 둔 커넥터는 다시 연결하지 않아도 그대로 써요.'));
+    say(bold('아직 Claude에 연결하지 않았다면'));
+  } else {
+    say(bold('이제 Claude에 연결해요'));
+  }
   say(`  1. Claude → 설정 → 커넥터 → ${bold('커스텀 커넥터 추가')}`);
   say(`  2. 주소: ${cyan(`${url}/mcp`)}`);
-  say(`  3. 연결 화면이 뜨면 방금 정한 ${bold('연결 비밀번호(OWNER_PASSWORD)')}를 넣어요`);
+  say(`  3. 연결 화면이 뜨면 ${redeploy ? 'npm run setup에서' : '방금'} 정한 ${bold('연결 비밀번호(OWNER_PASSWORD)')}를 넣어요`);
   say(dim('  ChatGPT도 같은 주소로 커넥터를 추가하면 돼요.'));
   say(dim(`  승인 후에도 연결이 안 되면: ${url} 을 브라우저로 열어 서버 상태를 보고, fly logs 로 로그를 확인해 주세요.`));
 }
@@ -195,8 +201,7 @@ async function deployOnly() {
     process.exitCode = 1;
     return;
   }
-  say(dim('이미 연결해 둔 커넥터는 다시 연결하지 않아도 그대로 써요.'));
-  printConnectorGuide(url);
+  printConnectorGuide(url, { redeploy: true });
 }
 
 // ── 설정 안내 ──────────────────────────────────────
