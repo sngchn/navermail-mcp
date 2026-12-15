@@ -9,8 +9,8 @@ jobs:
       matrix:
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -18,3 +18,13 @@ jobs:
       - run: npm run check
       - if: matrix.node == 24
         run: docker build -t navermail:test .
+      - if: matrix.node == 24
+        name: Check container startup and unauthenticated boundary
+        run: |
+          docker run --detach --name navermail --publish 127.0.0.1:8787:8787 \
+            -e NAVER_EMAIL=dummy@example.org -e NAVER_APP_PASSWORD=dummy \
+            -e PUBLIC_URL=https://mail.example.org -e OWNER_PASSWORD=example-only \
+            -e AUTH_SECRET="$(openssl rand -hex 32)" navermail:test
+          trap 'docker rm -f navermail' EXIT
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8787/healthz | grep -q '"ok":true'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8787/mcp)" = 401
