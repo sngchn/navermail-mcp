@@ -1,0 +1,70 @@
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { cors } from 'hono/cors';
+import type { HttpConfig } from '../config.js';
+import type { CimdResolver } from '../auth/cimd.js';
+import { createOAuth } from '../auth/oauth.js';
+import { safeEqual } from '../auth/tokens.js';
+import type { MailService } from '../mail/service.js';
+import { createMcpServer } from '../mcp/server.js';
+
+export interface AppOptions {
+  config: HttpConfig;
+  mail: MailService;
+  cimd?: CimdResolver;
+}
+
+export function createApp({ config, mail, cimd }: AppOptions) {
+  const oauth = createOAuth({ config, cimd });
+  const app = new Hono();
+
+  // 브라우저 기반 클라이언트(MCP Inspector 등)를 위한 CORS. 인증은 Bearer 헤더라 쿠키 위험은 없어요
+  app.use(
+    '*',
+    cors({
+      origin: '*',
+      allowHeaders: ['authorization', 'content-type', 'mcp-protocol-version', 'mcp-session-id', 'last-event-id'],
+      exposeHeaders: ['www-authenticate', 'mcp-session-id'],
+    }),
+  );
+  app.use('/register', bodyLimit({ maxSize: 16 * 1024 }));
+  app.use('/token', bodyLimit({ maxSize: 16 * 1024 }));
+  app.use('/authorize', bodyLimit({ maxSize: 16 * 1024 }));
+  app.use('/mcp', bodyLimit({ maxSize: 1024 * 1024 }));
+
+  app.get('/', (c) => c.text('naver-mail-mcp: MCP 엔드포인트는 /mcp 예요.'));
+  app.get('/healthz', (c) => c.json({ ok: true }));
+
+  app.route('/', oauth.app);
+
+  app.all('/mcp', async (c) => {
+    const header = c.req.header('authorization') ?? '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const authorized =
+      token !== '' &&
+      ((config.MCP_STATIC_TOKEN !== undefined && safeEqual(token, config.MCP_STATIC_TOKEN)) ||
+        oauth.verifyAccessToken(token) !== null);
+
+    if (!authorized) {
+      // 401 + resource_metadata 안내가 있어야 Claude·ChatGPT가 OAuth 로그인을 시작해요
+      c.header('WWW-Authenticate', oauth.wwwAuthenticate(token ? 'invalid_token' : undefined));
+      return c.json({ error: token ? 'invalid_token' : 'unauthorized' }, 401);
+    }
+
+    // 무상태(stateless) 모드: 요청마다 가벼운 MCP 서버를 만들고, IMAP 연결은 MailService가 계속 재사용해요
+    const server = createMcpServer(mail);
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: true,
+    });
+    await server.connect(transport);
+    try {
+      return await transport.handleRequest(c.req.raw);
+    } finally {
+      void server.close();
+    }
+  });
+
+  return app;
+}
