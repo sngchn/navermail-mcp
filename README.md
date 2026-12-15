@@ -142,5 +142,3 @@ AI 앱의 요청이 있을 때만 메일을 조회합니다. 메일을 확인할
 - [서버 구조와 MCP 도구 9개](docs/reference.md#구조)
 - [테스트와 벤치마크](docs/evaluation.md)
 - [MIT 라이선스](LICENSE)
-
-Claude, Claude Code, Cursor 로고는 [LobeHub Icons](https://github.com/lobehub/lobe-icons)(MIT)에서, Claude Duet, ChatGPT dots, Meta Muse 로고는 각 서비스의 공식 아이콘에서 가져왔습니다. 각 로고와 이름의 상표권은 해당 회사에 있습니다.
