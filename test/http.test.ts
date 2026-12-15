@@ -111,6 +111,22 @@ describe('OAuth 디스커버리', () => {
   });
 });
 
+describe('서버 주소(/)', () => {
+  it('브라우저로 열면 커넥터에 넣을 /mcp 주소를 보여줘요', async () => {
+    const { req } = build();
+    const res = await req('/');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain(`${BASE}/mcp`);
+  });
+
+  it('/mcp 없이 MCP 요청을 보내면 올바른 주소를 알려줘요', async () => {
+    const { req } = build();
+    const res = await req('/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as { error_description: string }).error_description).toContain(`${BASE}/mcp`);
+  });
+});
+
 describe('OAuth 흐름', () => {
   let ctx: ReturnType<typeof build>;
   beforeEach(() => {
@@ -132,6 +148,16 @@ describe('OAuth 흐름', () => {
     expect(html).toContain('&lt;b&gt;Claude&lt;/b&gt;'); // HTML 이스케이프
     expect(html).toContain('claude.ai');
     expect(html).not.toContain('처음 보는 주소');
+    // 비밀번호 칸에서 Enter를 누르면 첫 번째 제출 버튼이 눌리니, 승인이 먼저 와야 해요
+    expect(html.match(/<button type="submit" name="action" value="(\w+)"/)?.[1]).toBe('approve');
+  });
+
+  it('승인 화면 CSP가 redirect 주소로 돌아가는 걸 막지 않아요', async () => {
+    // Chrome은 폼 제출 뒤 리다이렉트에도 form-action을 적용해서, 'self'만 있으면 승인 후 이동이 막혀요
+    const f = await oauthFlow(ctx.req);
+    const page = await ctx.req(`/authorize?${new URLSearchParams(f.params)}`);
+    const csp = page.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("form-action 'self' https://claude.ai;");
   });
 
   it('전체 흐름: 등록 → 승인 → 토큰 → MCP 호출', async () => {
@@ -161,7 +187,15 @@ describe('OAuth 흐름', () => {
     const p = { response_type: 'code', client_id, redirect_uri: CLAUDE_CB, code_challenge: 'c', code_challenge_method: 'S256', action: 'approve' };
     const bad = await ctx.req('/authorize', { ...form({ ...p, password: 'nope' }), headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '1.2.3.4' } });
     expect(bad.status).toBe(401);
-    for (let i = 0; i < 8; i++) {
+    const badHtml = await bad.text();
+    expect(badHtml).toContain('비밀번호가 맞지 않아요');
+    expect(badHtml).not.toContain('번 더 틀리면'); // 처음엔 겁주지 않아요
+    for (let i = 0; i < 4; i++) {
+      await ctx.req('/authorize', { ...form({ ...p, password: 'nope' }), headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '1.2.3.4' } });
+    }
+    const sixth = await ctx.req('/authorize', { ...form({ ...p, password: 'nope' }), headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '1.2.3.4' } });
+    expect(await sixth.text()).toContain('2번 더 틀리면 15분 동안 잠겨요');
+    for (let i = 0; i < 2; i++) {
       await ctx.req('/authorize', { ...form({ ...p, password: 'nope' }), headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '1.2.3.4' } });
     }
     const locked = await ctx.req('/authorize', {
@@ -260,6 +294,15 @@ describe('OAuth 흐름', () => {
     await oauthFlow(strict.req, 'https://chatgpt.com/connector_platform_oauth_redirect');
   });
 
+  it('연결 정보를 확인하지 못하면 다음에 할 일을 알려줘요', async () => {
+    const q = new URLSearchParams({ response_type: 'code', client_id: 'nm_c.forged', redirect_uri: CLAUDE_CB, code_challenge: 'c', code_challenge_method: 'S256' });
+    const page = await ctx.req(`/authorize?${q}`);
+    expect(page.status).toBe(400);
+    const html = await page.text();
+    expect(html).toContain('연결 정보를 확인하지 못했어요');
+    expect(html).toContain('처음부터 다시 시작');
+  });
+
   it('등록된 것과 다른 redirect_uri로는 승인 화면도 열리지 않아요', async () => {
     const f = await oauthFlow(ctx.req);
     const q = new URLSearchParams({ ...f.params, redirect_uri: 'https://evil.example/cb' });
@@ -332,6 +375,18 @@ describe('CIMD 내장 사본', () => {
     const page = await req(`/authorize?${q}`);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain('Claude');
+  });
+
+  it('내장 사본으로 넘어가면 한동안 다시 받아오지 않아요', async () => {
+    let calls = 0;
+    const cimd = new CimdResolver(async () => {
+      calls++;
+      return new Response('blocked', { status: 403 });
+    }, async () => ['104.18.0.1']);
+    const id = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
+    await cimd.resolve(id);
+    await cimd.resolve(id);
+    expect(calls).toBe(1);
   });
 
   it('모르는 클라이언트는 받아오기에 실패하면 그대로 거부해요', async () => {

@@ -5,6 +5,7 @@ import { cors } from 'hono/cors';
 import type { HttpConfig } from '../config.js';
 import type { CimdResolver } from '../auth/cimd.js';
 import { createOAuth } from '../auth/oauth.js';
+import { renderHomePage } from '../auth/page.js';
 import { safeEqual } from '../auth/tokens.js';
 import type { MailService } from '../mail/service.js';
 import { createMcpServer } from '../mcp/server.js';
@@ -40,7 +41,17 @@ export function createApp({ config, mail, cimd }: AppOptions) {
   app.use('/authorize', bodyLimit({ maxSize: 16 * 1024 }));
   app.use('/mcp', bodyLimit({ maxSize: 1024 * 1024 }));
 
-  app.get('/', (c) => c.text('naver-mail-mcp: MCP 엔드포인트는 /mcp 예요.'));
+  // 서버 주소만 열었을 때 커넥터에 넣을 주소를 알려줘요
+  app.get('/', (c) => {
+    c.header('Cache-Control', 'no-store');
+    c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+    return c.html(renderHomePage(oauth.resource));
+  });
+  // 커넥터 주소에 /mcp를 빼먹으면 앱이 여기로 MCP 요청을 보내요
+  app.post('/', (c) => {
+    console.error(`[mcp] 서버 주소(/)로 MCP 요청이 왔어요. 커넥터 주소를 ${oauth.resource} 로 바꿔 주세요`);
+    return c.json({ error: 'not_found', error_description: `MCP 주소는 ${oauth.resource} 예요 (끝에 /mcp)` }, 404);
+  });
   app.get('/healthz', (c) => c.json({ ok: true }));
 
   app.route('/', oauth.app);

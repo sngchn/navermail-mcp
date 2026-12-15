@@ -28,7 +28,7 @@ const httpSchema = z.object({
     .transform((u) => u.replace(/\/+$/, '')),
   /** 토큰 서명용 비밀값. 32자 이상 무작위 문자열 */
   AUTH_SECRET: z.string().min(32, 'AUTH_SECRET은 32자 이상이어야 해요'),
-  /** 커넥터를 연결할 때 브라우저에서 입력하는 주인 비밀번호 */
+  /** 커넥터를 연결할 때 브라우저에서 입력하는 연결 비밀번호 */
   OWNER_PASSWORD: z.string().min(10, 'OWNER_PASSWORD는 10자 이상이어야 해요'),
   /** (선택) 고정 Bearer 토큰. Claude Code나 요청 헤더 방식에서 OAuth 대신 사용 */
   MCP_STATIC_TOKEN: z.string().min(32, 'MCP_STATIC_TOKEN은 32자 이상이어야 해요').optional(),

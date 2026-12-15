@@ -77,7 +77,9 @@ export class CimdResolver {
     } catch (err) {
       const known = KNOWN_CLIENTS[clientId];
       if (known) {
-        console.error(`[cimd] ${clientId} 받아오기 실패, 내장 사본 사용: ${(err as Error).message}`);
+        // 클라이언트 쪽 CDN이 서버 요청을 막는 건 흔해서(403) 오류가 아니라 안내로 남기고, 한동안 다시 묻지 않아요
+        console.log(`[cimd] ${known.client_name ?? clientId} 메타데이터를 직접 받지 못해 내장 사본을 써요 (${(err as Error).message}). 연결에는 문제없어요.`);
+        this.cache.set(clientId, { at: Date.now(), meta: known });
         return known;
       }
       throw err;

@@ -10,7 +10,7 @@ import { OneTimeRegistry, TokenSigner, nowSeconds, pkceS256, randomId, safeEqual
  * 1인용 OAuth 2.1 인가 서버.
  * - Dynamic Client Registration (RFC 7591)과 Client ID Metadata Document를 모두 지원해서
  *   Claude, ChatGPT, Cursor 등 MCP 표준 클라이언트가 그대로 붙어요.
- * - 사용자 계정 대신 "주인 비밀번호" 하나로 승인해요.
+ * - 사용자 계정 대신 "연결 비밀번호" 하나로 승인해요.
  * - 클라이언트·코드·토큰을 모두 서명 토큰으로 만들어 DB가 필요 없어요.
  */
 
@@ -97,6 +97,11 @@ class LoginThrottle {
     list.push(now);
     this.perIp.set(ip, list);
     if (this.perIp.size > 10_000) this.perIp.clear();
+  }
+
+  /** 이 IP가 잠기기 전까지 남은 시도 횟수 (blocked 직후에 불러요) */
+  remaining(ip: string): number {
+    return Math.max(0, this.ipLimit - (this.perIp.get(ip)?.length ?? 0));
   }
 }
 
@@ -200,16 +205,23 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
     );
   });
 
-  // ── 인가: 주인 비밀번호 확인 화면 ────────────────────────────
+  // ── 인가: 연결 비밀번호 확인 화면 ────────────────────────────
   async function validateAuthorize(params: Record<string, string | undefined>) {
     const client = await loadClient(params.client_id ?? '');
-    if (!client) return { error: '등록되지 않은 클라이언트예요.' } as const;
+    if (!client) {
+      return {
+        error: '이 앱의 연결 정보를 확인하지 못했어요.',
+        hint: '앱(Claude 등)에서 커넥터 연결을 처음부터 다시 시작해 주세요. 서버의 AUTH_SECRET을 바꿨다면 커넥터를 지우고 다시 추가해야 해요.',
+      } as const;
+    }
     const redirectUri = params.redirect_uri ?? (client.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
     if (!redirectUri || !redirectMatches(client.redirectUris, redirectUri)) {
-      return { error: 'redirect_uri가 등록된 주소와 달라요.' } as const;
+      return { error: '돌아갈 주소(redirect_uri)가 등록된 주소와 달라요.', hint: '앱에서 커넥터 연결을 처음부터 다시 시작해 주세요.' } as const;
     }
     const trust = trustOf(redirectUri);
-    if (trust === 'invalid') return { error: '허용되지 않는 redirect_uri예요.' } as const;
+    if (trust === 'invalid') {
+      return { error: '허용되지 않는 돌아갈 주소(redirect_uri)예요.', hint: 'STRICT_REDIRECTS를 켰다면 EXTRA_REDIRECT_URIS에 이 앱의 주소를 추가해 주세요.' } as const;
+    }
     // 여기부터는 redirect_uri가 확인됐으니 오류를 클라이언트에 돌려보낼 수 있어요
     if (params.response_type !== 'code') return { client, redirectUri, trust, redirectError: 'unsupported_response_type' } as const;
     if (!params.code_challenge || params.code_challenge_method !== 'S256') {
@@ -224,18 +236,24 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
     return c.redirect(url.toString(), 302);
   };
 
-  const pageHeaders = (c: Context) => {
+  /**
+   * 승인 화면 헤더.
+   * 브라우저(Chrome 등)는 폼 제출 뒤 이어지는 리다이렉트에도 form-action을 적용해요.
+   * 'self'만 두면 승인 후 claude.ai로 돌아가는 302가 막히니, 이미 확인한 redirect_uri 출처를 함께 허용해요.
+   */
+  const pageHeaders = (c: Context, redirectUri?: string) => {
+    const formAction = ["'self'", redirectUri ? formActionSource(redirectUri) : undefined].filter(Boolean).join(' ');
     c.header('Cache-Control', 'no-store');
     c.header('X-Frame-Options', 'DENY');
-    c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
+    c.header('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'`);
     c.header('Referrer-Policy', 'no-referrer');
   };
 
   app.get('/authorize', async (c) => {
     const q = c.req.query();
     const v = await validateAuthorize(q);
-    pageHeaders(c);
-    if ('error' in v) return c.html(renderConsentPage({ fatal: v.error }), 400);
+    pageHeaders(c, 'error' in v ? undefined : v.redirectUri);
+    if ('error' in v) return c.html(renderConsentPage({ fatal: v.error, hint: v.hint }), 400);
     if (v.redirectError) {
       return redirectWith(c, v.redirectUri, { error: v.redirectError, error_description: v.redirectDesc, state: q.state });
     }
@@ -260,8 +278,8 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
   app.post('/authorize', async (c) => {
     const form = (await c.req.parseBody()) as Record<string, string>;
     const v = await validateAuthorize(form);
-    pageHeaders(c);
-    if ('error' in v) return c.html(renderConsentPage({ fatal: v.error }), 400);
+    pageHeaders(c, 'error' in v ? undefined : v.redirectUri);
+    if ('error' in v) return c.html(renderConsentPage({ fatal: v.error, hint: v.hint }), 400);
     if (v.redirectError) {
       return redirectWith(c, v.redirectUri, { error: v.redirectError, error_description: v.redirectDesc, state: form.state || undefined });
     }
@@ -282,11 +300,17 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
 
     const ip = clientIp(c);
     if (throttle.blocked(ip)) {
-      return c.html(renderConsentPage({ ...base, error: '시도가 너무 많아요. 15분 뒤에 다시 해 주세요.' }), 429);
+      return c.html(renderConsentPage({ ...base, error: '시도가 너무 많아서 잠겼어요. 15분 뒤에 다시 해 주세요.' }), 429);
     }
     if (!safeEqual(form.password ?? '', config.OWNER_PASSWORD)) {
       throttle.fail(ip);
-      return c.html(renderConsentPage({ ...base, error: '비밀번호가 맞지 않아요.' }), 401);
+      const left = throttle.remaining(ip);
+      console.log(`[oauth] 연결 비밀번호 틀림 (남은 시도 ${left}번)`);
+      const error =
+        left === 0
+          ? '비밀번호가 맞지 않아요. 시도가 너무 많아서 15분 동안 잠겼어요.'
+          : `비밀번호가 맞지 않아요.${left <= 3 ? ` ${left}번 더 틀리면 15분 동안 잠겨요.` : ''}`;
+      return c.html(renderConsentPage({ ...base, error }), 401);
     }
 
     const code = signer.sign('code', {
@@ -409,4 +433,20 @@ function clientIp(c: Context): string {
   // 프록시(Fly.io, Render) 뒤에서는 첫 번째 X-Forwarded-For 값을 써요
   const xff = c.req.header('fly-client-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
   return xff || c.req.header('x-real-ip') || 'unknown';
+}
+
+/**
+ * redirect_uri를 CSP form-action 출처로 바꿔요.
+ * http(s)는 출처(https://claude.ai), 앱 스킴(cursor://…)은 스킴(cursor:)만 써요.
+ * 헤더에 들어가니 안전한 글자로만 된 값이 아니면 넣지 않아요.
+ */
+export function formActionSource(uri: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(uri);
+  } catch {
+    return undefined;
+  }
+  const source = url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : url.protocol;
+  return /^[a-z][a-z0-9+.-]*:(\/\/[a-z0-9.\-[\]:]+)?$/i.test(source) ? source : undefined;
 }

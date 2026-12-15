@@ -5,6 +5,7 @@ import { buildSearchQuery, hasAnyCriteria } from '../src/mail/service.js';
 import { classifyRedirect, redirectMatches } from '../src/auth/redirects.js';
 import { OneTimeRegistry, TokenSigner, pkceS256, safeEqual } from '../src/auth/tokens.js';
 import { isCimdClientId, isPrivateAddress } from '../src/auth/cimd.js';
+import { formActionSource } from '../src/auth/oauth.js';
 
 describe('format', () => {
   it('UID 목록을 범위 문자열로 압축해요', () => {
@@ -143,5 +144,15 @@ describe('redirect 정책', () => {
     expect(isPrivateAddress('169.254.169.254')).toBe(true);
     expect(isPrivateAddress('::ffff:192.168.0.1')).toBe(true);
     expect(isPrivateAddress('8.8.8.8')).toBe(false);
+  });
+});
+
+describe('formActionSource', () => {
+  it('redirect URI를 CSP form-action 출처로 바꿔요', () => {
+    expect(formActionSource('https://claude.ai/api/mcp/auth_callback')).toBe('https://claude.ai');
+    expect(formActionSource('http://localhost:33418/callback')).toBe('http://localhost:33418');
+    expect(formActionSource('http://[::1]:5000/cb')).toBe('http://[::1]:5000');
+    expect(formActionSource('cursor://anysphere.cursor-retrieval/oauth')).toBe('cursor:');
+    expect(formActionSource('not a url')).toBeUndefined();
   });
 });

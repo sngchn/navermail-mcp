@@ -3,6 +3,8 @@ const esc = (s: string) =>
 
 export interface ConsentPageOptions {
   fatal?: string;
+  /** fatal일 때 다음에 할 일 */
+  hint?: string;
   error?: string;
   clientName?: string;
   redirectUri?: string;
@@ -13,11 +15,27 @@ export interface ConsentPageOptions {
 /** 연결 승인 화면. 외부 리소스 없이 인라인 CSS만 사용해요 */
 export function renderConsentPage(o: ConsentPageOptions): string {
   const body = o.fatal
-    ? `<h1>연결할 수 없어요</h1><p class="err">${esc(o.fatal)}</p>`
+    ? `<h1>연결할 수 없어요</h1><p class="err">${esc(o.fatal)}</p>${o.hint ? `<p>${esc(o.hint)}</p>` : ''}`
     : consentForm(o);
+  return renderPage('네이버 메일 MCP 연결', body);
+}
+
+/** 서버 주소(/)를 브라우저로 열었을 때: 동작 중인지와 커넥터에 넣을 주소를 알려줘요 */
+export function renderHomePage(mcpUrl: string): string {
+  return renderPage(
+    '네이버 메일 MCP',
+    `
+  <h1>네이버 메일 MCP 서버가 동작 중이에요</h1>
+  <p>Claude나 ChatGPT에 커스텀 커넥터를 추가할 때 아래 주소를 넣어 주세요. 끝의 <b>/mcp</b>까지 넣어야 해요.</p>
+  <div class="target"><b>${esc(mcpUrl)}</b></div>
+  <p>연결 화면이 뜨면 <b>npm run setup</b>에서 정한 연결 비밀번호를 넣어요.</p>`,
+  );
+}
+
+function renderPage(title: string, body: string): string {
   return `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>네이버 메일 MCP 연결</title>
+<title>${esc(title)}</title>
 <style>
   :root { color-scheme: light dark; --fg:#111; --bg:#f6f7f9; --card:#fff; --muted:#666; --line:#e3e5e8; --accent:#03c75a; }
   @media (prefers-color-scheme: dark) { :root { --fg:#eee; --bg:#111315; --card:#1b1e21; --muted:#9aa0a6; --line:#2c3035; } }
@@ -27,14 +45,16 @@ export function renderConsentPage(o: ConsentPageOptions): string {
   main { width:min(420px, 92vw); background:var(--card); border:1px solid var(--line); border-radius:16px; padding:28px; }
   h1 { font-size:20px; margin:0 0 8px; }
   p { margin:0 0 14px; color:var(--muted); }
+  p b { color:var(--fg); }
   .target { padding:12px 14px; border:1px solid var(--line); border-radius:10px; margin-bottom:16px; word-break:break-all; }
   .target b { display:block; color:var(--fg); font-size:16px; }
   .warn { background:#fff4e5; color:#8a4b00; border-radius:10px; padding:12px 14px; margin-bottom:16px; }
   @media (prefers-color-scheme: dark) { .warn { background:#3a2a10; color:#ffcf8a; } }
   .err { color:#d93025; }
   label { display:block; font-weight:600; margin-bottom:6px; }
+  .help { font-size:13px; margin:6px 0 0; }
   input[type=password] { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:10px; font-size:15px; background:transparent; color:inherit; }
-  .row { display:flex; gap:8px; margin-top:16px; }
+  .row { display:flex; flex-direction:row-reverse; gap:8px; margin-top:16px; }
   button { flex:1; padding:11px; border-radius:10px; border:1px solid var(--line); font-size:15px; cursor:pointer; background:transparent; color:inherit; }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
 </style></head>
@@ -57,14 +77,16 @@ function consentForm(o: ConsentPageOptions): string {
   <p>아래 앱이 이 서버를 통해 메일함을 검색·읽기·정리할 수 있게 돼요.</p>
   <div class="target"><b>${esc(o.clientName ?? '이름 없는 앱')}</b>승인 후 이동할 주소: ${esc(host)}</div>
   ${o.trusted ? '' : `<div class="warn"><b>처음 보는 주소예요.</b> 직접 연결을 시작한 게 아니라면 비밀번호를 넣지 마세요.</div>`}
-  ${o.error ? `<p class="err">${esc(o.error)}</p>` : ''}
+  ${o.error ? `<p class="err" role="alert">${esc(o.error)}</p>` : ''}
   <form method="post" action="/authorize" autocomplete="off">
     ${hidden}
-    <label for="pw">주인 비밀번호</label>
-    <input id="pw" name="password" type="password" required autofocus>
+    <label for="pw">연결 비밀번호</label>
+    <input id="pw" name="password" type="password" required autofocus aria-describedby="pw-help">
+    <p class="help" id="pw-help">npm run setup에서 정한 비밀번호(OWNER_PASSWORD)예요. 네이버 비밀번호가 아니에요.</p>
     <div class="row">
-      <button type="submit" name="action" value="deny" formnovalidate>거부</button>
+      <!-- Enter로 보내면 첫 번째 버튼이 눌려요. 승인을 먼저 두고 화면에서는 오른쪽에 보이게 해요 -->
       <button type="submit" name="action" value="approve" class="primary">승인</button>
+      <button type="submit" name="action" value="deny" formnovalidate>거부</button>
     </div>
   </form>`;
 }
