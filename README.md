@@ -52,7 +52,7 @@ IMAP으로 네이버 메일에 붙고, 원격 커넥터(Streamable HTTP + OAuth)
 | `NAVER_APP_PASSWORD` | 필수 | 애플리케이션 비밀번호 |
 | `PUBLIC_URL` | 원격 | 외부 접속 주소, 예: `https://my-naver-mail-mcp.fly.dev` |
 | `AUTH_SECRET` | 원격 | 토큰 서명용 비밀값, `openssl rand -base64 48` |
-| `OWNER_PASSWORD` | 원격 | 커넥터 연결 화면에서 넣을 비밀번호 (12자 이상) |
+| `OWNER_PASSWORD` | 원격 | 커넥터 연결 화면에서 넣을 비밀번호 (10자 이상) |
 | `MCP_STATIC_TOKEN` | 선택 | OAuth 대신 고정 Bearer 토큰으로 붙을 때 (32자 이상) |
 | `TRASH_FOLDER` | 선택 | 휴지통 폴더를 자동으로 못 찾을 때 이름 지정 |
 | `STRICT_REDIRECTS` | 선택 | `true`면 Claude·ChatGPT·로컬 외의 redirect 주소 거부 |
