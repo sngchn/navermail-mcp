@@ -20,7 +20,7 @@
 ## 준비물
 
 - **네이버 계정**과 네이버 메일 설정을 변경할 수 있는 PC
-- **[Git](https://git-scm.com/downloads)**과 **[Node.js 24](https://nodejs.org/en/download)**. npm은 Node.js와 함께 설치됩니다.
+- [Git](https://git-scm.com/downloads)과 **[Node.js 24](https://nodejs.org/en/download)**. npm은 Node.js와 함께 설치됩니다.
 - **MCP를 지원하는 AI 앱**.
 
 | 사용 환경 | 설치할 위치 | 추가 준비 |
