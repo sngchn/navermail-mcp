@@ -1,6 +1,15 @@
 # navermail-mcp
 
-네이버 메일을 Claude, ChatGPT에서 말로 정리할 수 있게 해 주는 MCP 서버입니다.
+네이버 메일을 AI 앱에서 말로 정리할 수 있게 해 주는 MCP 서버입니다.
+
+<p>
+  <img alt="Claude" src="https://img.shields.io/badge/Claude-D97757?style=flat-square">
+  <img alt="Claude Duet" src="https://img.shields.io/badge/Claude_Duet-D97757?style=flat-square">
+  <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-D97757?style=flat-square">
+  <img alt="ChatGPT dots" src="https://img.shields.io/badge/ChatGPT_dots-10A37F?style=flat-square">
+  <img alt="Meta Muse" src="https://img.shields.io/badge/Meta_Muse-0866FF?style=flat-square">
+  <img alt="Cursor" src="https://img.shields.io/badge/Cursor-111111?style=flat-square">
+</p>
 
 <p align="center">
   <img src="docs/demo-star.png" width="640" alt="주문 메일을 찾아 별표를 달고 중요 폴더로 옮기는 예시 대화">
@@ -20,7 +29,7 @@
 <p align="center"><sub>예시 대화입니다. 메일과 이름은 지어낸 내용이에요.</sub></p>
 
 - 메일 검색, 읽기, 별표, 읽음 표시, 폴더 이동, 휴지통 이동
-- Claude 웹·데스크톱·모바일, ChatGPT에는 원격 커넥터로, Claude Desktop·Cursor에는 로컬(stdio)로 연결
+- 원격 MCP를 지원하는 앱이면 연결됩니다. Claude와 Claude Duet, ChatGPT dots는 로그인(OAuth)으로, Meta Muse는 API 키로 붙고, Cursor 같은 로컬 앱은 stdio로 붙습니다
 - 내 서버에 내 애플리케이션 비밀번호로 띄워 쓰는 1인용 서버. 비밀번호를 남에게 맡기지 않습니다
 
 ## 빠른 시작
@@ -59,8 +68,10 @@ git pull && npm install && npm run deploy
 | 앱 | 연결 방법 |
 | --- | --- |
 | Claude 웹·데스크톱·모바일 | 설정 → 커넥터 → 커스텀 커넥터 추가 |
+| Claude Duet | claude.ai에서 커넥터를 추가하면 Claude Duet에서도 그대로 씁니다 |
 | Claude Code | `claude mcp add --transport http naver-mail https://<앱 이름>.fly.dev/mcp` 후 `/mcp`에서 로그인 |
-| ChatGPT | 설정에서 개발자 모드를 켜고 커넥터 추가, 인증은 OAuth |
+| ChatGPT, dots | 커스텀 MCP 서버로 추가하고 플러그인으로 만듭니다. 인증은 OAuth |
+| Meta Muse | 서버 주소를 주며 연결해 달라고 하고, API 키는 Muse의 비밀값 입력란에 넣습니다. 키는 `npm run setup`에서 만들 수 있습니다 |
 | Claude Desktop, Cursor (로컬) | 아래 [내 컴퓨터에서만 쓰기](#내-컴퓨터에서만-쓰기) 참고 |
 
 Claude 데스크톱 앱에서 승인한 뒤 연결이 안 되면 브라우저의 claude.ai에서 연결해 보세요. 웹에서 연결해도 앱과 모바일에 그대로 반영됩니다.
@@ -136,7 +147,7 @@ Claude Desktop은 `claude_desktop_config.json`에 넣습니다.
 | `PUBLIC_URL` | 원격 | 외부 접속 주소. 예: `https://my-naver-mail.fly.dev` |
 | `AUTH_SECRET` | 원격 | 토큰 서명용 비밀값 (`openssl rand -base64 48`) |
 | `OWNER_PASSWORD` | 원격 | 승인 화면에서 넣는 연결 비밀번호, 10자 이상 |
-| `MCP_STATIC_TOKEN` | 선택 | OAuth 대신 고정 Bearer 토큰으로 연결할 때, 32자 이상 |
+| `MCP_STATIC_TOKEN` | 선택 | OAuth 대신 API 키(Bearer 헤더)로 연결할 때, 32자 이상. Meta Muse 등 |
 | `TRASH_FOLDER` | 선택 | 휴지통 폴더를 자동으로 못 찾을 때 이름 지정 |
 | `STRICT_REDIRECTS` | 선택 | `true`면 Claude·ChatGPT·로컬 외의 redirect 주소 거부 |
 | `EXTRA_REDIRECT_URIS` | 선택 | 추가로 허용할 redirect 주소 (쉼표로 구분) |
@@ -176,9 +187,11 @@ docker run -d --restart unless-stopped -p 127.0.0.1:8787:8787 --env-file .env na
 
 | 클라이언트 | 연결 방식 | 인증 | 쓰기 도구 확인 |
 | --- | --- | --- | --- |
-| Claude 웹·데스크톱·모바일 | 원격 (Streamable HTTP) | OAuth (DCR 또는 CIMD) | 파괴적 도구는 실행 전 확인 |
+| Claude 웹·데스크톱·모바일, Claude Duet | 원격 (Streamable HTTP) | OAuth (DCR 또는 CIMD) | 파괴적 도구는 실행 전 확인 |
 | Claude Code | 원격 또는 stdio | OAuth 또는 고정 토큰 헤더 | 권한 설정에 따름 |
-| ChatGPT | 원격 (Streamable HTTP) | OAuth (DCR 또는 CIMD) | `readOnlyHint`가 없는 도구는 확인 |
+| ChatGPT, dots | 원격 (Streamable HTTP) | OAuth (DCR 또는 CIMD) | `readOnlyHint`가 없는 도구는 확인 |
+| Meta Muse | 원격 (Streamable HTTP) | API 키 (`MCP_STATIC_TOKEN`) | 앱 설정에 따름 |
+| Meta Muse Code | 원격 | OAuth (`muse mcp login`) 또는 API 키 | 앱 설정에 따름 |
 | Claude Desktop, Cursor (로컬) | stdio | 필요 없음 | 앱 설정에 따름 |
 
 OAuth 2.1(PKCE S256), 동적 클라이언트 등록(DCR), Client ID Metadata Document(CIMD)를 모두 지원해서 위 앱들이 같은 서버에 붙을 수 있습니다.

@@ -362,6 +362,19 @@ async function setup() {
     say(green('  ✓ 토큰 서명용 비밀값(AUTH_SECRET)을 새로 만들었어요'));
   }
 
+  // 고정 토큰: Meta Muse처럼 OAuth 없이 요청 헤더로 붙는 앱용 (선택)
+  let staticToken = get('MCP_STATIC_TOKEN');
+  let newStaticToken = false;
+  if (!staticToken && !flySecrets.has('MCP_STATIC_TOKEN')) {
+    say();
+    say(dim('  Meta Muse처럼 로그인 화면 없이 API 키(Bearer 헤더)로 붙는 앱도 쓸 수 있어요.'));
+    if (await confirm('API 키도 하나 만들까요?', false)) {
+      staticToken = randomBytes(32).toString('base64url');
+      newStaticToken = true;
+      say(green('  ✓ API 키(MCP_STATIC_TOKEN)를 만들었어요. 배포가 끝나면 한 번 보여 드릴게요'));
+    }
+  }
+
   // 4. 저장과 배포
   step(4, 4, '저장하고 배포하기');
   const toSave: Record<string, string | undefined> = {
@@ -370,6 +383,7 @@ async function setup() {
     PUBLIC_URL: publicUrl,
     AUTH_SECRET: authSecret,
     OWNER_PASSWORD: ownerPassword,
+    MCP_STATIC_TOKEN: staticToken,
     FLY_APP: app,
   };
   saveEnv(toSave);
@@ -380,6 +394,7 @@ async function setup() {
   say(`  접속 주소        ${publicUrl}`);
   say(`  연결 비밀번호    ${ownerPassword ? mask(ownerPassword) : dim('Fly에 저장된 값 유지')}`);
   say(`  서명 비밀값      ${authSecret ? mask(authSecret) : dim('Fly에 저장된 값 유지')}`);
+  if (staticToken) say(`  API 키           ${mask(staticToken)}`);
   say(`  Fly 앱           ${app}`);
 
   if (!fly) {
@@ -421,7 +436,16 @@ async function setup() {
   }
   say(green('✓ 설정값을 Fly에 넣었어요 (값은 화면에 나오지 않아요)'));
 
-  if (await deploy(fly, app, publicUrl)) printConnectorGuide(publicUrl);
+  if (await deploy(fly, app, publicUrl)) {
+    printConnectorGuide(publicUrl);
+    if (newStaticToken && staticToken) {
+      say();
+      say(bold('API 키로 붙는 앱 (Meta Muse 등)'));
+      say(`  주소: ${cyan(`${publicUrl}/mcp`)}`);
+      say(`  헤더: ${cyan(`Authorization: Bearer ${staticToken}`)}`);
+      say(dim('  이 키는 .env에도 저장돼 있어요. 채팅창이 아니라 앱의 비밀값 입력란에 넣어 주세요.'));
+    }
+  }
   say();
   say(dim('코드를 업데이트한 뒤에는 git pull 후 npm run deploy 만 하면 돼요.'));
 }
