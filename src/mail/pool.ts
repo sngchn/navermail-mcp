@@ -4,6 +4,8 @@ import type { ImapFlow } from 'imapflow';
 export type ImapLike = Pick<
   ImapFlow,
   | 'usable'
+  | 'capabilities'
+  | 'status'
   | 'list'
   | 'getMailboxLock'
   | 'search'
@@ -34,7 +36,7 @@ export class MailAuthError extends Error {
  * IMAP 연결 하나를 계속 재사용해요.
  * - 매 요청마다 TLS 핸드셰이크와 LOGIN을 다시 하지 않아서 응답이 빨라요.
  * - 동시에 여러 요청이 와도 연결은 한 번만 만들어요 (connect 중복 제거).
- * - 연결이 끊기면 다음 요청에서 자동으로 다시 연결하고, 끊긴 연결 때문에 실패한 작업은 한 번 재시도해요.
+ * - 연결이 끊기면 다음 요청에서 자동으로 다시 연결하고, 끊긴 연결 때문에 실패한 조회 작업은 한 번 재시도해요.
  * - 일정 시간 쓰지 않으면 연결을 닫아 서버 자원을 아껴요.
  */
 export class ImapPool {
@@ -48,7 +50,11 @@ export class ImapPool {
     private readonly idleCloseMs = 10 * 60_000,
   ) {}
 
-  async run<T>(fn: (client: ImapLike) => Promise<T>): Promise<T> {
+  async write<T>(fn: (client: ImapLike) => Promise<T>) {
+    return this.run(fn, false);
+  }
+
+  async run<T>(fn: (client: ImapLike) => Promise<T>, retry = true): Promise<T> {
     this.active++;
     this.clearIdle();
     try {
@@ -58,7 +64,7 @@ export class ImapPool {
           return await fn(client);
         } catch (err) {
           // 연결이 죽어서 실패한 경우에만 새 연결로 한 번 더 시도해요
-          if (attempt === 0 && !client.usable) {
+          if (retry && attempt === 0 && !client.usable) {
             this.drop(client);
             continue;
           }

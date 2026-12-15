@@ -38,7 +38,7 @@ describe('buildSearchQuery', () => {
   it('조건이 없으면 전체 검색, 일괄 휴지통에서는 조건 없음을 막아요', () => {
     expect(buildSearchQuery({})).toEqual({ all: true });
     expect(hasAnyCriteria({ folder: 'INBOX' })).toBe(false);
-    expect(hasAnyCriteria({ largerThanKb: 0 })).toBe(true);
+    expect(() => hasAnyCriteria({ largerThanKb: 0 })).toThrow();
   });
 });
 
@@ -55,7 +55,13 @@ describe('body', () => {
             { type: 'text/html', part: '1.2', size: 300 },
           ],
         },
-        { type: 'application/pdf', part: '2', size: 204800, disposition: 'attachment', dispositionParameters: { filename: '영수증.pdf' } },
+        {
+          type: 'application/pdf',
+          part: '2',
+          size: 204800,
+          disposition: 'attachment',
+          dispositionParameters: { filename: '영수증.pdf' },
+        },
       ],
     });
     expect(plan.textPart).toEqual({ part: '1.1', html: false });
@@ -63,7 +69,10 @@ describe('body', () => {
   });
 
   it('HTML만 있으면 HTML을, 단일 파트 메일은 1번 파트를 써요', () => {
-    expect(planBody({ type: 'multipart/alternative', childNodes: [{ type: 'text/html', part: '1' }] }).textPart).toEqual({ part: '1', html: true });
+    expect(planBody({ type: 'multipart/alternative', childNodes: [{ type: 'text/html', part: '1' }] }).textPart).toEqual({
+      part: '1',
+      html: true,
+    });
     expect(planBody({ type: 'text/plain' }).textPart).toEqual({ part: '1', html: false });
   });
 

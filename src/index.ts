@@ -7,7 +7,7 @@ import { createMailService } from './mail/factory.js';
 loadDotEnv();
 const imapConfig = loadImapConfig();
 const httpConfig = loadHttpConfig();
-const { mail, pool } = createMailService(imapConfig);
+const { mail, pool } = createMailService(imapConfig, httpConfig);
 const app = createApp({ config: httpConfig, mail });
 
 const server = serve({ fetch: app.fetch, port: httpConfig.PORT, hostname: httpConfig.HOST }, (info) => {

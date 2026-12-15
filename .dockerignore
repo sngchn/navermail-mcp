@@ -4,3 +4,6 @@ dist
 .env.*
 test
 *.log
+
+.git
+used-*-*

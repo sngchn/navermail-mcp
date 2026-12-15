@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { createHmac } from 'node:crypto';
-import type { HttpConfig } from '../config.js';
+import type { AccessMode, HttpConfig } from '../config.js';
 import { CimdResolver, isCimdClientId } from './cimd.js';
 import { classifyRedirect, redirectMatches, type RedirectTrust } from './redirects.js';
 import { renderConsentPage } from './page.js';
@@ -40,14 +40,18 @@ interface CodePayload {
   cid: string;
   ru: string;
   cc: string;
+  aud: string;
   sc: string;
+  mode: AccessMode;
   jti: string;
   exp: number;
 }
 
 interface RefreshPayload {
+  aud: string;
   cid: string;
   sc: string;
+  mode: AccessMode;
   jti: string;
   exp: number;
 }
@@ -55,6 +59,7 @@ interface RefreshPayload {
 export interface AccessPayload {
   cid: string;
   sc: string;
+  mode: AccessMode;
   aud: string;
   exp: number;
 }
@@ -62,6 +67,8 @@ export interface AccessPayload {
 export interface OAuthOptions {
   config: Pick<
     HttpConfig,
+    | 'MAIL_ACCESS_MODE'
+    | 'OAUTH_STATE_DIR'
     | 'PUBLIC_URL'
     | 'AUTH_SECRET'
     | 'OWNER_PASSWORD'
@@ -87,16 +94,17 @@ class LoginThrottle {
     const cut = now - this.windowMs;
     this.global = this.global.filter((t) => t > cut);
     const list = (this.perIp.get(ip) ?? []).filter((t) => t > cut);
-    this.perIp.set(ip, list);
+    if (list.length) this.perIp.set(ip, list);
+    else this.perIp.delete(ip);
     return list.length >= this.ipLimit || this.global.length >= this.globalLimit;
   }
 
   fail(ip: string, now = Date.now()) {
     this.global.push(now);
     const list = this.perIp.get(ip) ?? [];
+    if (this.perIp.size >= 1024) this.perIp.delete(this.perIp.keys().next().value!);
     list.push(now);
     this.perIp.set(ip, list);
-    if (this.perIp.size > 10_000) this.perIp.clear();
   }
 
   /** 이 IP가 잠기기 전까지 남은 시도 횟수 (blocked 직후에 불러요) */
@@ -107,15 +115,14 @@ class LoginThrottle {
 
 export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions) {
   const signer = new TokenSigner(config.AUTH_SECRET);
-  const usedCodes = new OneTimeRegistry();
-  const rotatedRefresh = new OneTimeRegistry();
+  const usedCodes = new OneTimeRegistry(config.OAUTH_STATE_DIR);
+  const rotatedRefresh = usedCodes;
   const throttle = new LoginThrottle();
   const issuer = config.PUBLIC_URL;
   const resource = `${issuer}/mcp`;
   const clientSecretKey = createHmac('sha256', config.AUTH_SECRET).update('client-secret').digest();
 
-  const clientSecretFor = (clientId: string) =>
-    createHmac('sha256', clientSecretKey).update(clientId).digest('base64url');
+  const clientSecretFor = (clientId: string) => createHmac('sha256', clientSecretKey).update(clientId).digest('base64url');
 
   const trustOf = (uri: string): RedirectTrust => {
     const t = classifyRedirect(uri, config.EXTRA_REDIRECT_URIS);
@@ -129,7 +136,7 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
         const meta = await cimd.resolve(clientId);
         return { clientId, name: meta.client_name, redirectUris: meta.redirect_uris, authMethod: 'none' };
       } catch (err) {
-        console.error(`[oauth] client metadata 확인 실패 (${clientId}): ${(err as Error).message}`);
+        console.error('[oauth] client metadata 확인 실패');
         return null;
       }
     }
@@ -141,7 +148,7 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
   const protectedResourceMetadata = {
     resource,
     authorization_servers: [issuer],
-    scopes_supported: [SCOPE],
+    scopes_supported: [SCOPE, 'mail.read'],
     bearer_methods_supported: ['header'],
     resource_name: 'Naver Mail MCP',
   };
@@ -156,7 +163,7 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: [...AUTH_METHODS],
-    scopes_supported: [SCOPE],
+    scopes_supported: [SCOPE, 'mail.read'],
     client_id_metadata_document_supported: true,
   };
 
@@ -177,19 +184,29 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
     } catch {
       return oauthError(c, 400, 'invalid_client_metadata', 'JSON 본문이 필요해요');
     }
+    if (!body || typeof body !== 'object') return oauthError(c, 400, 'invalid_client_metadata', '등록 정보를 확인하세요.');
     const uris = body.redirect_uris;
     if (!Array.isArray(uris) || uris.length === 0 || uris.length > 10 || !uris.every((u) => typeof u === 'string')) {
       return oauthError(c, 400, 'invalid_redirect_uri', 'redirect_uris가 필요해요');
     }
     const bad = (uris as string[]).find((u) => trustOf(u) === 'invalid');
-    if (bad) return oauthError(c, 400, 'invalid_redirect_uri', `허용되지 않는 redirect URI: ${bad}`);
+    if (bad !== undefined) return oauthError(c, 400, 'invalid_redirect_uri', `허용되지 않는 redirect URI: ${bad}`);
 
     const requested = typeof body.token_endpoint_auth_method === 'string' ? body.token_endpoint_auth_method : 'none';
-    const authMethod: AuthMethod = (AUTH_METHODS as readonly string[]).includes(requested) ? (requested as AuthMethod) : 'none';
+    if (!(AUTH_METHODS as readonly string[]).includes(requested))
+      return oauthError(c, 400, 'invalid_client_metadata', '지원하지 않는 인증 방식이에요.');
+    const authMethod = requested as AuthMethod;
     const name = typeof body.client_name === 'string' ? body.client_name.slice(0, 100) : undefined;
     const iat = nowSeconds();
-    const clientId = signer.sign<ClientPayload>('client', { ru: uris as string[], nm: name, am: authMethod, iat, n: randomId(8) });
+    const clientId = signer.sign<ClientPayload>('client', {
+      ru: uris as string[],
+      nm: name,
+      am: authMethod,
+      iat,
+      n: randomId(8),
+    });
 
+    if (clientId.length > 1500) return oauthError(c, 400, 'invalid_client_metadata', '등록 정보가 너무 길어요.');
     return c.json(
       {
         client_id: clientId,
@@ -216,16 +233,33 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
     }
     const redirectUri = params.redirect_uri ?? (client.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
     if (!redirectUri || !redirectMatches(client.redirectUris, redirectUri)) {
-      return { error: '돌아갈 주소(redirect_uri)가 등록된 주소와 달라요.', hint: '앱에서 커넥터 연결을 처음부터 다시 시작해 주세요.' } as const;
+      return {
+        error: '돌아갈 주소(redirect_uri)가 등록된 주소와 달라요.',
+        hint: '앱에서 커넥터 연결을 처음부터 다시 시작해 주세요.',
+      } as const;
     }
     const trust = trustOf(redirectUri);
     if (trust === 'invalid') {
-      return { error: '허용되지 않는 돌아갈 주소(redirect_uri)예요.', hint: 'STRICT_REDIRECTS를 켰다면 EXTRA_REDIRECT_URIS에 이 앱의 주소를 추가해 주세요.' } as const;
+      return {
+        error: '허용되지 않는 돌아갈 주소(redirect_uri)예요.',
+        hint: 'STRICT_REDIRECTS를 켰다면 EXTRA_REDIRECT_URIS에 이 앱의 주소를 추가해 주세요.',
+      } as const;
     }
     // 여기부터는 redirect_uri가 확인됐으니 오류를 클라이언트에 돌려보낼 수 있어요
-    if (params.response_type !== 'code') return { client, redirectUri, trust, redirectError: 'unsupported_response_type' } as const;
+    if (params.resource !== undefined && params.resource !== resource)
+      return { client, redirectUri, trust, redirectError: 'invalid_target' } as const;
+    if (params.scope !== undefined && ![SCOPE, 'mail.read'].includes(params.scope))
+      return { client, redirectUri, trust, redirectError: 'invalid_scope' } as const;
+    if (params.response_type !== 'code')
+      return { client, redirectUri, trust, redirectError: 'unsupported_response_type' } as const;
     if (!params.code_challenge || params.code_challenge_method !== 'S256') {
-      return { client, redirectUri, trust, redirectError: 'invalid_request', redirectDesc: 'PKCE(S256)가 필요해요' } as const;
+      return {
+        client,
+        redirectUri,
+        trust,
+        redirectError: 'invalid_request',
+        redirectDesc: 'PKCE(S256)가 필요해요',
+      } as const;
     }
     return { client, redirectUri, trust } as const;
   }
@@ -245,7 +279,10 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
     const formAction = ["'self'", redirectUri ? formActionSource(redirectUri) : undefined].filter(Boolean).join(' ');
     c.header('Cache-Control', 'no-store');
     c.header('X-Frame-Options', 'DENY');
-    c.header('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'`);
+    c.header(
+      'Content-Security-Policy',
+      `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'`,
+    );
     c.header('Referrer-Policy', 'no-referrer');
   };
 
@@ -259,6 +296,7 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
     }
     return c.html(
       renderConsentPage({
+        mode: q.scope === 'mail.read' ? 'readonly' : config.MAIL_ACCESS_MODE,
         clientName: v.client.name,
         redirectUri: v.redirectUri,
         trusted: v.trust === 'trusted',
@@ -269,6 +307,7 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
           code_challenge: q.code_challenge ?? '',
           code_challenge_method: 'S256',
           state: q.state ?? '',
+          resource,
           scope: q.scope ?? SCOPE,
         },
       }),
@@ -281,7 +320,11 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
     pageHeaders(c, 'error' in v ? undefined : v.redirectUri);
     if ('error' in v) return c.html(renderConsentPage({ fatal: v.error, hint: v.hint }), 400);
     if (v.redirectError) {
-      return redirectWith(c, v.redirectUri, { error: v.redirectError, error_description: v.redirectDesc, state: form.state || undefined });
+      return redirectWith(c, v.redirectUri, {
+        error: v.redirectError,
+        error_description: v.redirectDesc,
+        state: form.state || undefined,
+      });
     }
     const hidden = {
       client_id: v.client.clientId,
@@ -292,7 +335,8 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
       state: form.state ?? '',
       scope: form.scope ?? SCOPE,
     };
-    const base = { clientName: v.client.name, redirectUri: v.redirectUri, trusted: v.trust === 'trusted', hidden };
+    const mode = form.scope === 'mail.read' ? 'readonly' : config.MAIL_ACCESS_MODE;
+    const base = { mode, clientName: v.client.name, redirectUri: v.redirectUri, trusted: v.trust === 'trusted', hidden };
 
     if (form.action === 'deny') {
       return redirectWith(c, v.redirectUri, { error: 'access_denied', state: form.state || undefined });
@@ -317,12 +361,14 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
       cid: v.client.clientId,
       ru: v.redirectUri,
       cc: hidden.code_challenge,
-      sc: SCOPE,
+      sc: hidden.scope,
+      mode,
+      aud: resource,
       jti: randomId(),
       exp: nowSeconds() + CODE_TTL_SEC,
     } satisfies CodePayload);
     // iss 파라미터(RFC 9207)는 메타데이터에 알리지 않은 채 보내면 거부하는 클라이언트가 있어 보내지 않아요
-    console.log(`[oauth] 승인 완료, ${v.client.name ?? v.client.clientId}로 돌려보냄`);
+    console.log('[oauth] 승인 완료');
     return redirectWith(c, v.redirectUri, { code, state: form.state || undefined });
   });
 
@@ -337,6 +383,8 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
       return oauthError(c, 400, 'invalid_request', '본문을 읽을 수 없어요');
     }
 
+    if (form.resource !== undefined && form.resource !== resource)
+      return oauthError(c, 400, 'invalid_target', '대상 주소가 달라요.');
     // client_secret_basic 지원
     let clientId = form.client_id;
     let clientSecret = form.client_secret;
@@ -345,8 +393,12 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
       const decoded = Buffer.from(basic.slice(6), 'base64').toString('utf8');
       const idx = decoded.indexOf(':');
       if (idx > 0) {
-        clientId = decodeURIComponent(decoded.slice(0, idx));
-        clientSecret = decodeURIComponent(decoded.slice(idx + 1));
+        try {
+          clientId = decodeURIComponent(decoded.slice(0, idx));
+          clientSecret = decodeURIComponent(decoded.slice(idx + 1));
+        } catch {
+          return oauthError(c, 401, 'invalid_client', '인증 정보를 읽을 수 없어요.');
+        }
       }
     }
     if (!clientId) return oauthError(c, 401, 'invalid_client', 'client_id가 필요해요');
@@ -358,38 +410,45 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
 
     if (form.grant_type === 'authorization_code') {
       const p = signer.verify<CodePayload>('code', form.code ?? '');
-      if (!p || p.cid !== client.clientId) return oauthError(c, 400, 'invalid_grant', '코드가 유효하지 않거나 만료됐어요');
-      if (form.redirect_uri && form.redirect_uri !== p.ru) return oauthError(c, 400, 'invalid_grant', 'redirect_uri가 달라요');
+      if (!p || p.aud !== resource || p.cid !== client.clientId || (form.scope !== undefined && form.scope !== p.sc))
+        return oauthError(c, 400, 'invalid_grant', '코드가 유효하지 않거나 만료됐어요');
+      if (form.redirect_uri && form.redirect_uri !== p.ru)
+        return oauthError(c, 400, 'invalid_grant', 'redirect_uri가 달라요');
       if (!form.code_verifier || pkceS256(form.code_verifier) !== p.cc) {
         return oauthError(c, 400, 'invalid_grant', 'PKCE 검증에 실패했어요');
       }
       if (!usedCodes.consume(p.jti, p.exp)) return oauthError(c, 400, 'invalid_grant', '이미 사용한 코드예요');
-      console.log(`[oauth] 토큰 발급 (${client.name ?? 'client'})`);
-      return c.json(issueTokens(client.clientId, p.sc));
+      console.log('[oauth] 토큰 발급');
+      return c.json(issueTokens(client.clientId, p.sc, p.mode));
     }
 
     if (form.grant_type === 'refresh_token') {
       const p = signer.verify<RefreshPayload>('refresh', form.refresh_token ?? '');
-      if (!p || p.cid !== client.clientId) return oauthError(c, 400, 'invalid_grant', 'refresh 토큰이 유효하지 않아요');
+      if (!p || p.aud !== resource || p.cid !== client.clientId || (form.scope !== undefined && form.scope !== p.sc))
+        return oauthError(c, 400, 'invalid_grant', 'refresh 토큰이 유효하지 않아요');
       // 회전: 한 번 쓴 refresh 토큰은 다시 못 써요
-      if (!rotatedRefresh.consume(p.jti, p.exp)) return oauthError(c, 400, 'invalid_grant', '이미 사용한 refresh 토큰이에요');
-      return c.json(issueTokens(client.clientId, p.sc));
+      if (!rotatedRefresh.consume(p.jti, p.exp))
+        return oauthError(c, 400, 'invalid_grant', '이미 사용한 refresh 토큰이에요');
+      return c.json(issueTokens(client.clientId, p.sc, p.mode));
     }
 
     return oauthError(c, 400, 'unsupported_grant_type', 'authorization_code 또는 refresh_token만 지원해요');
   });
 
-  function issueTokens(clientId: string, scope: string) {
+  function issueTokens(clientId: string, scope: string, mode: AccessMode) {
     const now = nowSeconds();
     const access = signer.sign('access', {
       cid: clientId,
       sc: scope,
+      mode,
       aud: resource,
       exp: now + config.ACCESS_TOKEN_TTL_SEC,
     } satisfies AccessPayload);
     const refresh = signer.sign('refresh', {
+      aud: resource,
       cid: clientId,
       sc: scope,
+      mode,
       jti: randomId(),
       exp: now + config.REFRESH_TOKEN_TTL_SEC,
     } satisfies RefreshPayload);
@@ -405,7 +464,14 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
   /** /mcp 요청의 Bearer 토큰 검증 */
   function verifyAccessToken(token: string): AccessPayload | null {
     const p = signer.verify<AccessPayload>('access', token);
-    return p && p.aud === resource ? p : null;
+    if (!p || p.aud !== resource || ![SCOPE, 'mail.read'].includes(p.sc)) return null;
+    const mode =
+      p.sc === 'mail.read' || !p.mode || p.mode === 'readonly' || config.MAIL_ACCESS_MODE === 'readonly'
+        ? 'readonly'
+        : p.mode === 'full' && config.MAIL_ACCESS_MODE === 'full'
+          ? 'full'
+          : 'organize';
+    return { ...p, mode };
   }
 
   /** 토큰이 왜 거부됐는지 로그용으로 설명해요 (토큰 값은 남기지 않아요) */
@@ -424,15 +490,14 @@ export function createOAuth({ config, cimd = new CimdResolver() }: OAuthOptions)
 }
 
 function oauthError(c: Context, status: 400 | 401, error: string, description: string) {
-  console.error(`[oauth] ${c.req.path} ${error}: ${description}`);
+  console.error(`[oauth] ${c.req.path} ${error}`);
   c.header('Cache-Control', 'no-store');
   return c.json({ error, error_description: description }, status);
 }
 
 function clientIp(c: Context): string {
-  // 프록시(Fly.io, Render) 뒤에서는 첫 번째 X-Forwarded-For 값을 써요
-  const xff = c.req.header('fly-client-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
-  return xff || c.req.header('x-real-ip') || 'unknown';
+  // Only Fly's edge header is trusted on Fly. Other deployments share a conservative bucket.
+  return (process.env.FLY_APP_NAME && c.req.header('fly-client-ip')) || 'unknown';
 }
 
 /**

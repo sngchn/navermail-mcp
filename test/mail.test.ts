@@ -10,7 +10,7 @@ function setup(state: FakeState = naverLikeState(), idleCloseMs = 0) {
     clients.push(c);
     return asImap(c);
   }, idleCloseMs);
-  const mail = new MailService(pool);
+  const mail = new MailService(pool, { accessMode: 'full' });
   return { state, pool, mail, clients };
 }
 
@@ -119,7 +119,12 @@ describe('MailService', () => {
     const res = await ctx.mail.search({ from: 'coupang', unread: true, since: '2026-11-10', until: '2026-11-21' });
     // 쿠팡(3의 배수) 중 홀수(안 읽음)이고 11/10~11/21: 15, 21
     expect(res.items.map((m) => m.uid)).toEqual([21, 15]);
-    expect(res.items[0]).toMatchObject({ from: '쿠팡 <no-reply@coupang.com>', subject: '[광고] 특가 21', unread: true, date: '2026-11-21 12:00' });
+    expect(res.items[0]).toMatchObject({
+      from: '쿠팡 <no-reply@coupang.com>',
+      subject: '[광고] 특가 21',
+      unread: true,
+      date: '2026-11-21 12:00',
+    });
   });
 
   it('메일을 읽어도 읽음 상태는 바뀌지 않아요 (BODY.PEEK)', async () => {
@@ -140,7 +145,13 @@ describe('MailService', () => {
         type: 'multipart/mixed',
         childNodes: [
           { type: 'text/html', part: '1' },
-          { type: 'image/png', part: '2', size: 5000, disposition: 'attachment', dispositionParameters: { filename: 'a.png' } },
+          {
+            type: 'image/png',
+            part: '2',
+            size: 5000,
+            disposition: 'attachment',
+            dispositionParameters: { filename: 'a.png' },
+          },
         ],
       },
       parts: { '1': '<p>주문이&nbsp;<b>완료</b>됐어요</p>', '2': 'BINARY' },
@@ -153,7 +164,12 @@ describe('MailService', () => {
   });
 
   it('긴 본문은 maxChars에서 잘라요', async () => {
-    const uid = addMessage(ctx.state, 'INBOX', { from: { address: 'a@b.c' }, subject: 'long', date: day('2026-12-02'), parts: { '1': '가'.repeat(2000) } });
+    const uid = addMessage(ctx.state, 'INBOX', {
+      from: { address: 'a@b.c' },
+      subject: 'long',
+      date: day('2026-12-02'),
+      parts: { '1': '가'.repeat(2000) },
+    });
     const msg = await ctx.mail.readMessage({ uid, maxChars: 500 });
     expect(msg.body.length).toBe(501);
     expect(msg.bodyTruncated).toBe(true);
@@ -163,30 +179,40 @@ describe('MailService', () => {
     await expect(ctx.mail.readMessage({ uid: 999 })).rejects.toBeInstanceOf(MailError);
   });
 
-  it('UID로 휴지통에 옮기고, 없는 UID는 따로 알려줘요', async () => {
-    const res = await ctx.mail.moveToTrash({ uids: [1, 2, 999] });
-    expect(res).toMatchObject({ from: 'INBOX', to: '휴지통', moved: 2, notFound: [999] });
-    expect(ctx.state.folders.get('휴지통')!.messages.size).toBe(2);
+  it('UID로 영수증 폴더에 옮기고, 없는 UID는 따로 알려줘요', async () => {
+    const res = await ctx.mail.moveMessages({
+      folder: 'INBOX',
+      uidValidity: '1000',
+      uids: [1, 2, 999],
+      destination: '영수증',
+    });
+    expect(res).toMatchObject({ from: 'INBOX', to: '영수증', moved: 2, notFound: [999] });
+    expect(ctx.state.folders.get('영수증')!.messages.size).toBe(2);
     expect(ctx.state.folders.get('INBOX')!.messages.size).toBe(28);
   });
 
   it('여러 개를 옮길 때도 명령 한 번으로 처리해요', async () => {
-    await ctx.mail.moveToTrash({ uids: Array.from({ length: 20 }, (_, i) => i + 1) });
+    await ctx.mail.moveMessages({
+      folder: 'INBOX',
+      uidValidity: '1000',
+      destination: '영수증',
+      uids: Array.from({ length: 20 }, (_, i) => i + 1),
+    });
     expect(ctx.state.calls.move).toBe(1);
   });
 
   it('휴지통의 메일을 다시 휴지통으로 보내는 건 막아요', async () => {
-    await expect(ctx.mail.moveToTrash({ folder: '휴지통', uids: [1] })).rejects.toThrow('이미 휴지통');
+    await expect(ctx.mail.moveToTrash({ uidValidity: '1000', folder: '휴지통', uids: [1] })).rejects.toThrow('이미 휴지통');
   });
 
   it('폴더가 바뀌었으면(uidValidity 불일치) 안전하게 멈춰요', async () => {
-    await expect(ctx.mail.moveToTrash({ uids: [1], uidValidity: '42' })).rejects.toThrow('UID 체계');
+    await expect(ctx.mail.moveToTrash({ folder: 'INBOX', uids: [1], uidValidity: '42' })).rejects.toThrow('UID 체계');
     expect(ctx.state.folders.get('휴지통')!.messages.size).toBe(0);
   });
 
   it('휴지통에서 받은메일함으로 되돌릴 수 있어요', async () => {
-    await ctx.mail.moveToTrash({ uids: [5] });
-    const res = await ctx.mail.moveMessages({ folder: 'trash', uids: [1], destination: 'inbox' });
+    await ctx.mail.moveToTrash({ folder: 'INBOX', uidValidity: '1000', uids: [5] });
+    const res = await ctx.mail.moveMessages({ uidValidity: '1000', folder: 'trash', uids: [1], destination: 'inbox' });
     expect(res).toMatchObject({ from: '휴지통', to: 'INBOX', moved: 1 });
   });
 
@@ -199,11 +225,16 @@ describe('MailService', () => {
   });
 
   it('expectedCount가 맞을 때만 실제로 옮겨요', async () => {
-    await expect(ctx.mail.trashBySearch({ from: 'coupang' }, { dryRun: false })).rejects.toThrow('expectedCount');
-    await expect(ctx.mail.trashBySearch({ from: 'coupang' }, { dryRun: false, expectedCount: 9 })).rejects.toThrow('바뀌었어요');
+    await expect(ctx.mail.trashBySearch({ from: 'coupang' }, { dryRun: false })).rejects.toThrow('미리보기');
+    const preview = await ctx.mail.trashBySearch({ from: 'coupang' });
+    if (!preview.dryRun) throw Error();
+    const previewToken = preview.previewToken;
+    await expect(
+      ctx.mail.trashBySearch({ from: 'coupang' }, { dryRun: false, previewToken, expectedCount: 9 }),
+    ).rejects.toThrow('바뀌었어요');
     expect(ctx.state.folders.get('INBOX')!.messages.size).toBe(30);
 
-    const done = await ctx.mail.trashBySearch({ from: 'coupang' }, { dryRun: false, expectedCount: 10 });
+    const done = await ctx.mail.trashBySearch({ from: 'coupang' }, { dryRun: false, previewToken, expectedCount: 10 });
     expect(done).toMatchObject({ dryRun: false, moved: 10 });
     expect(ctx.state.folders.get('INBOX')!.messages.size).toBe(20);
   });
@@ -213,7 +244,13 @@ describe('MailService', () => {
   });
 
   it('읽음·중요 표시를 한 번에 바꿔요', async () => {
-    const res = await ctx.mail.setFlags({ uids: [1, 3, 5], read: true, flagged: true });
+    const res = await ctx.mail.setFlags({
+      folder: 'INBOX',
+      uidValidity: '1000',
+      uids: [1, 3, 5],
+      read: true,
+      flagged: true,
+    });
     expect(res).toMatchObject({ updated: 3, notFound: [] });
     const unreadLeft = await ctx.mail.search({ unread: true });
     expect(unreadLeft.total).toBe(12);
@@ -226,8 +263,8 @@ describe('MailService', () => {
   });
 
   it('TRASH_FOLDER 설정이 있으면 그 폴더를 휴지통으로 써요', async () => {
-    const custom = new MailService(ctx.pool, { trashFolder: '영수증' });
-    const res = await custom.moveToTrash({ uids: [1] });
+    const custom = new MailService(ctx.pool, { accessMode: 'full', trashFolder: '영수증' });
+    const res = await custom.moveToTrash({ folder: 'INBOX', uidValidity: '1000', uids: [1] });
     expect(res.to).toBe('영수증');
   });
 });

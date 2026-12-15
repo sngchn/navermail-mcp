@@ -2,6 +2,7 @@ const esc = (s: string) =>
   s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 
 export interface ConsentPageOptions {
+  mode?: 'readonly' | 'organize' | 'full';
   fatal?: string;
   /** fatal일 때 다음에 할 일 */
   hint?: string;
@@ -74,7 +75,7 @@ function consentForm(o: ConsentPageOptions): string {
     .join('');
   return `
   <h1>네이버 메일 연결 승인</h1>
-  <p>아래 앱이 이 서버를 통해 메일함을 검색·읽기·정리할 수 있게 돼요.</p>
+  <p>아래 앱에 허용할 권한은 <b>${o.mode === 'full' ? '조회, 표시 변경, 폴더 및 휴지통 이동' : o.mode === 'organize' ? '조회, 표시 변경, 일반 폴더 이동' : '읽기 전용'}</b>입니다. 조회한 메일 내용이 AI 앱에 전달됩니다.</p>
   <div class="target"><b>${esc(o.clientName ?? '이름 없는 앱')}</b>승인 후 이동할 주소: ${esc(host)}</div>
   ${o.trusted ? '' : `<div class="warn"><b>처음 보는 주소예요.</b> 직접 연결을 시작한 게 아니라면 비밀번호를 넣지 마세요.</div>`}
   ${o.error ? `<p class="err" role="alert">${esc(o.error)}</p>` : ''}

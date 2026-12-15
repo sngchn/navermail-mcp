@@ -1,3 +1,6 @@
+import { TokenSigner, OneTimeRegistry, randomId, nowSeconds } from '../auth/tokens.js';
+import type { AccessMode } from '../config.js';
+import { ExpiringStore, fingerprint, outcome, type Receipt } from './operations.js';
 import type { FetchMessageObject, ListResponse, SearchObject } from 'imapflow';
 import type { Readable } from 'node:stream';
 import { clip, htmlToText, normalizeWhitespace, planBody, type AttachmentInfo } from './body.js';
@@ -6,6 +9,8 @@ import type { ImapLike, ImapPool } from './pool.js';
 
 export interface SearchCriteria {
   folder?: string;
+  selectedUids?: number[];
+  uidValidity?: string;
   from?: string;
   to?: string;
   subject?: string;
@@ -24,6 +29,8 @@ export interface SearchCriteria {
 export interface MessageSummary {
   uid: number;
   date: string;
+  internalDate: string;
+  to: string[];
   from: string;
   subject: string;
   unread: boolean;
@@ -41,6 +48,7 @@ export interface FolderInfo {
 }
 
 export interface MailServiceOptions {
+  accessMode?: AccessMode;
   trashFolder?: string;
   timeZone?: string;
   /** 폴더 목록 캐시 시간 */
@@ -50,7 +58,10 @@ export interface MailServiceOptions {
 }
 
 export class MailError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly code = 'INVALID_REQUEST',
+  ) {
     super(message);
     this.name = 'MailError';
   }
@@ -75,24 +86,56 @@ const ROLE_NAMES: Record<string, string[]> = {
 };
 
 const ROLE_ALIASES: Record<string, string> = {
-  inbox: 'inbox', 받은메일함: 'inbox',
-  trash: 'trash', 휴지통: 'trash',
-  sent: 'sent', 보낸메일함: 'sent',
-  spam: 'spam', junk: 'spam', 스팸: 'spam', 스팸메일함: 'spam',
-  drafts: 'drafts', 임시보관함: 'drafts',
+  inbox: 'inbox',
+  받은메일함: 'inbox',
+  trash: 'trash',
+  휴지통: 'trash',
+  sent: 'sent',
+  보낸메일함: 'sent',
+  spam: 'spam',
+  junk: 'spam',
+  스팸: 'spam',
+  스팸메일함: 'spam',
+  drafts: 'drafts',
+  임시보관함: 'drafts',
 };
 
-const SUMMARY_QUERY = { uid: true, flags: true, envelope: true, internalDate: true, size: true, bodyStructure: true } as const;
+const SUMMARY_QUERY = {
+  uid: true,
+  flags: true,
+  envelope: true,
+  internalDate: true,
+  size: true,
+  bodyStructure: true,
+} as const;
 const MOVE_BATCH = 1000;
 export const MAX_BULK = 10_000;
 
+type Target = { folder: string; uids: number[]; uidValidity: string; signal?: AbortSignal };
 export class MailService {
+  private readonly previews: OneTimeRegistry;
+  private readonly signer: TokenSigner;
+  private readonly receipts = new ExpiringStore<Receipt>(900_000);
+  get accessMode() {
+    return this.opts.accessMode;
+  }
+  private requireWrite(trash = false) {
+    if (this.accessMode === 'readonly' || (trash && this.accessMode !== 'full'))
+      throw new MailError('설정에서 해당 변경 권한을 허용해야 해요.', 'FORBIDDEN');
+  }
   private folderCache: { at: number; list: ListResponse[] } | null = null;
   private readonly fmtDate: (d: Date | string | undefined) => string;
   private readonly opts: Required<Omit<MailServiceOptions, 'trashFolder'>> & { trashFolder?: string };
 
-  constructor(private readonly pool: ImapPool, options: MailServiceOptions = {}) {
+  constructor(
+    private readonly pool: ImapPool,
+    options: MailServiceOptions = {},
+    preview?: { secret: string; stateDir?: string },
+  ) {
+    this.previews = new OneTimeRegistry(preview?.stateDir);
+    this.signer = new TokenSigner(preview?.secret ?? randomId(48));
     this.opts = {
+      accessMode: 'readonly',
       timeZone: 'Asia/Seoul',
       folderCacheMs: 5 * 60_000,
       maxBodyBytes: 1024 * 1024,
@@ -131,7 +174,7 @@ export class MailService {
   private async resolveFolder(client: ImapLike, input: string | undefined): Promise<string> {
     const raw = (input ?? 'INBOX').trim();
     if (raw.toUpperCase() === 'INBOX') return 'INBOX';
-    const list = await this.folders(client);
+    const list = (await this.folders(client)).filter((f) => !f.flags?.has('\\Noselect'));
     const exact = list.find((f) => f.path === raw);
     if (exact) return exact.path;
     const lower = raw.toLowerCase();
@@ -140,29 +183,32 @@ export class MailService {
       const found = this.findRole(list, role);
       if (found) return found;
     }
-    const byName = list.find((f) => f.path.toLowerCase() === lower || f.name.toLowerCase() === lower);
-    if (byName) return byName.path;
+    const byName = list.filter((f) => f.path.toLowerCase() === lower || f.name.toLowerCase() === lower);
+    if (byName.length > 1) throw new MailError('같은 이름의 폴더가 여러 개예요. 전체 경로를 사용하세요.');
+    if (byName[0]) return byName[0].path;
     throw new MailError(`'${raw}' 폴더를 찾을 수 없어요. list_folders로 폴더 이름을 확인해 주세요.`);
   }
 
   private findRole(list: ListResponse[], role: string): string | undefined {
     if (role === 'inbox') return 'INBOX';
-    if (role === 'trash' && this.opts.trashFolder) return this.opts.trashFolder;
-    const bySpecial = list.find((f) => roleOf(f) === role);
-    if (bySpecial) return bySpecial.path;
-    const names = ROLE_NAMES[role] ?? [];
-    return list.find((f) => names.includes(f.name.toLowerCase()) || names.includes(f.path.toLowerCase()))?.path;
+    const selectable = list.filter((f) => !f.flags?.has('\\Noselect'));
+    if (role === 'trash' && this.opts.trashFolder) return selectable.find((f) => f.path === this.opts.trashFolder)?.path;
+    const exact = selectable.filter((f) => f.specialUse && ROLE_FLAGS[f.specialUse] === role);
+    const candidates = exact.length ? exact : selectable.filter((f) => roleOf(f) === role);
+    if (candidates.length > 1) throw new MailError('폴더 역할이 모호해요. 전체 경로나 TRASH_FOLDER를 지정하세요.');
+    return candidates[0]?.path;
   }
 
   private async trashPath(client: ImapLike): Promise<string> {
     const path = this.findRole(await this.folders(client), 'trash');
-    if (!path) throw new MailError('휴지통 폴더를 찾지 못했어요. 환경 변수 TRASH_FOLDER에 폴더 이름을 지정해 주세요.');
+    if (!path || path.toUpperCase() === 'INBOX')
+      throw new MailError('휴지통 폴더를 찾지 못했어요. 환경 변수 TRASH_FOLDER에 폴더 이름을 지정해 주세요.');
     return path;
   }
 
   // ── 검색 ───────────────────────────────────────────────────
 
-  async search(criteria: SearchCriteria, page: { limit?: number; offset?: number } = {}) {
+  async search(criteria: SearchCriteria, page: { limit?: number; offset?: number; cursor?: string } = {}) {
     const limit = clampInt(page.limit ?? 20, 1, 100);
     const offset = Math.max(0, Math.floor(page.offset ?? 0));
     return this.pool.run(async (client) => {
@@ -172,7 +218,18 @@ export class MailService {
         // 1) 조건에 맞는 UID만 받아요 (본문·헤더는 아직 안 받음)
         const uids = await this.searchUids(client, criteria);
         // 2) 최신순 정렬 후 현재 페이지만 잘라서
-        const pageUids = uids.slice().sort((a, b) => b - a).slice(offset, offset + limit);
+        const generation = uidValidityOf(client);
+        const key = fingerprint(criteria, folder, generation);
+        let before = Infinity;
+        if (page.cursor) {
+          const [tag, last, ...extra] = page.cursor.split('.');
+          before = Number(last);
+          if (offset || extra.length || tag !== key || !Number.isSafeInteger(before) || before < 1)
+            throw new MailError('검색 조건이나 폴더가 달라졌어요. 첫 페이지부터 다시 검색하세요.', 'INVALID_CURSOR');
+        }
+        const sorted = uids.filter((uid) => uid < before).sort((a, b) => b - a);
+        const pageUids = sorted.slice(offset, offset + limit);
+        const more = offset + pageUids.length < sorted.length;
         // 3) 그 페이지의 요약 정보를 FETCH 한 번으로 가져와요
         const items = await this.fetchSummaries(client, pageUids);
         return {
@@ -181,7 +238,10 @@ export class MailService {
           total: uids.length,
           offset,
           items,
-          nextOffset: offset + pageUids.length < uids.length ? offset + pageUids.length : null,
+          nextCursor: more ? key + '.' + pageUids.at(-1) : null,
+          nextOffset: !page.cursor && more ? offset + pageUids.length : null,
+          timeZone: this.opts.timeZone,
+          order: 'uid_desc',
         };
       } finally {
         lock.release();
@@ -191,7 +251,8 @@ export class MailService {
 
   private async searchUids(client: ImapLike, criteria: SearchCriteria): Promise<number[]> {
     const result = await client.search(buildSearchQuery(criteria), { uid: true });
-    return Array.isArray(result) ? result : [];
+    if (!Array.isArray(result)) throw new MailError('메일 서버가 검색을 거절했어요. 조건을 확인하세요.', 'SEARCH_FAILED');
+    return result;
   }
 
   private async fetchSummaries(client: ImapLike, uids: number[]): Promise<MessageSummary[]> {
@@ -205,6 +266,8 @@ export class MailService {
     return {
       uid: m.uid,
       date: this.fmtDate(m.envelope?.date ?? m.internalDate),
+      internalDate: this.fmtDate(m.internalDate),
+      to: formatAddresses(m.envelope?.to),
       from: formatAddress(m.envelope?.from?.[0]),
       subject: m.envelope?.subject ?? '(제목 없음)',
       unread: !flags.has('\\Seen'),
@@ -216,7 +279,7 @@ export class MailService {
 
   // ── 읽기 ───────────────────────────────────────────────────
 
-  async readMessage(input: { folder?: string; uid: number; maxChars?: number; markAsRead?: boolean; uidValidity?: string }) {
+  async readMessage(input: { folder?: string; uid: number; maxChars?: number; startChar?: number; uidValidity?: string }) {
     const maxChars = clampInt(input.maxChars ?? 20_000, 500, 200_000);
     return this.pool.run(async (client) => {
       const folder = await this.resolveFolder(client, input.folder);
@@ -225,23 +288,37 @@ export class MailService {
         assertUidValidity(client, input.uidValidity);
         const msg = await client.fetchOne(
           String(input.uid),
-          { uid: true, envelope: true, flags: true, internalDate: true, size: true, bodyStructure: true, headers: ['list-unsubscribe'] },
+          {
+            uid: true,
+            envelope: true,
+            flags: true,
+            internalDate: true,
+            size: true,
+            bodyStructure: true,
+            headers: ['list-unsubscribe'],
+          },
           { uid: true },
         );
         if (!msg) throw new MailError(`${folder}에 UID ${input.uid} 메일이 없어요. 이미 옮겨졌을 수 있어요.`);
 
         const plan = planBody(msg.bodyStructure);
         let text = '';
-        if (plan.textPart) {
+        let downloadLimited = false;
+        const candidates = [plan.textPart, plan.fallbackHtml ? { part: plan.fallbackHtml, html: true } : undefined];
+        for (const candidate of candidates) {
+          if (!candidate || text || downloadLimited) break;
           // 본문 파트만 내려받아요. 첨부파일은 받지 않아요
-          const dl = await client.download(String(input.uid), plan.textPart.part, { uid: true, maxBytes: this.opts.maxBodyBytes });
-          const raw = dl.content ? await streamToString(dl.content) : '';
-          text = plan.textPart.html ? htmlToText(raw) : normalizeWhitespace(raw);
+          const dl = await client.download(String(input.uid), candidate.part, {
+            uid: true,
+            maxBytes: this.opts.maxBodyBytes,
+          });
+          if (!dl?.content) throw new MailError('본문 다운로드 실패', 'BODY_FAILED');
+          const raw = await streamToString(dl.content);
+          downloadLimited = Buffer.byteLength(raw) >= this.opts.maxBodyBytes;
+          text = candidate.html ? htmlToText(raw) : normalizeWhitespace(raw);
         }
-        if (input.markAsRead && !msg.flags?.has('\\Seen')) {
-          await client.messageFlagsAdd(String(input.uid), ['\\Seen'], { uid: true });
-        }
-        const body = clip(text, maxChars);
+        const start = input.startChar ?? 0;
+        const body = clip(text.slice(start), maxChars);
         const env = msg.envelope;
         return {
           folder,
@@ -254,12 +331,17 @@ export class MailService {
           replyTo: formatAddresses(env?.replyTo),
           subject: env?.subject ?? '(제목 없음)',
           messageId: env?.messageId,
-          unread: input.markAsRead ? false : !msg.flags?.has('\\Seen'),
+          unread: !msg.flags?.has('\\Seen'),
           flagged: msg.flags?.has('\\Flagged') ?? false,
           isMailingList: Boolean(msg.headers && msg.headers.length > 0 && /list-unsubscribe:/i.test(msg.headers.toString())),
           attachments: plan.attachments satisfies AttachmentInfo[],
           body: body.text,
-          bodyTruncated: body.truncated,
+          timeZone: this.opts.timeZone,
+          internalDate: this.fmtDate(msg.internalDate),
+          bodyTruncated: body.truncated || downloadLimited,
+          downloadLimited,
+          nextStartChar: body.truncated ? start + maxChars : null,
+          bodyStatus: !plan.textPart ? 'unsupported' : !text ? 'empty' : 'available',
         };
       } finally {
         lock.release();
@@ -269,130 +351,257 @@ export class MailService {
 
   // ── 정리 (휴지통·이동·플래그) ─────────────────────────────────
 
-  async moveToTrash(input: { folder?: string; uids: number[]; uidValidity?: string }) {
-    return this.pool.run(async (client) => {
+  async moveToTrash(input: Target) {
+    this.requireWrite(true);
+    if (input.uids.length !== 1) throw new MailError('여러 메일은 preview_trash_by_search로 확인하세요.');
+    return this.pool.write(async (client) => {
       const folder = await this.resolveFolder(client, input.folder);
       const trash = await this.trashPath(client);
-      if (folder === trash) throw new MailError('이미 휴지통에 있는 메일이에요. 영구 삭제는 지원하지 않아요.');
-      return this.moveUids(client, folder, trash, input.uids, input.uidValidity);
+      if (folder === trash) throw new MailError('이미 휴지통에 있는 메일이에요.');
+      return this.moveUids(client, folder, trash, input);
     });
   }
 
-  async moveMessages(input: { folder?: string; uids: number[]; destination: string; uidValidity?: string }) {
-    return this.pool.run(async (client) => {
+  async moveMessages(input: Target & { destination: string }) {
+    this.requireWrite();
+    return this.pool.write(async (client) => {
       const folder = await this.resolveFolder(client, input.folder);
-      const destination = await this.resolveFolder(client, input.destination);
-      if (folder === destination) throw new MailError('같은 폴더로는 옮길 수 없어요.');
-      return this.moveUids(client, folder, destination, input.uids, input.uidValidity);
+      const dest = await this.resolveFolder(client, input.destination);
+      const list = await this.folders(client);
+      if (
+        this.accessMode !== 'full' &&
+        (folder === this.opts.trashFolder || list.some((f) => f.path === folder && roleOf(f) === 'trash'))
+      )
+        throw new MailError('휴지통 복구는 full 권한이 필요해요.', 'FORBIDDEN');
+      if (dest === this.opts.trashFolder || list.some((f) => f.path === dest && roleOf(f) === 'trash'))
+        throw new MailError('휴지통은 전용 도구로만 이동할 수 있어요.', 'TRASH_POLICY');
+      return this.moveUids(client, folder, dest, input);
     });
   }
 
-  /**
-   * 검색 조건으로 한꺼번에 휴지통 이동.
-   * dryRun(기본값)이면 개수와 미리보기만 돌려주고 아무것도 바꾸지 않아요.
-   * 실제 실행은 dryRun=false와 함께 미리보기에서 본 개수(expectedCount)를 넘겨야 해요.
-   * 그 사이 메일이 새로 와서 개수가 달라지면 실행하지 않아요.
-   */
-  async trashBySearch(criteria: SearchCriteria, opts: { dryRun?: boolean; expectedCount?: number; sampleSize?: number } = {}) {
-    const dryRun = opts.dryRun ?? true;
-    if (!hasAnyCriteria(criteria)) {
-      throw new MailError('검색 조건이 하나 이상 필요해요. 폴더 전체를 한 번에 비우는 건 막아 두었어요.');
-    }
-    return this.pool.run(async (client) => {
+  async trashBySearch(
+    criteria: SearchCriteria,
+    opts: {
+      dryRun?: boolean;
+      expectedCount?: number;
+      sampleSize?: number;
+      previewToken?: string;
+      signal?: AbortSignal;
+      allowPreviewToken?: boolean;
+    } = {},
+  ) {
+    const dry = opts.dryRun ?? true;
+    if (!dry) this.requireWrite(true);
+    if (criteria.selectedUids && (!criteria.folder || !criteria.uidValidity))
+      throw new MailError('선택한 메일의 원래 folder와 uidValidity를 함께 입력하세요.');
+    if (!hasAnyCriteria(criteria)) throw new MailError('검색 조건이 하나 이상 필요해요.');
+    const execute = async (client: ImapLike) => {
       const folder = await this.resolveFolder(client, criteria.folder);
       const trash = await this.trashPath(client);
-      if (folder === trash) throw new MailError('휴지통 안의 메일은 다시 휴지통으로 옮길 수 없어요.');
-
+      if (folder === trash) throw new MailError('이미 휴지통에 있어요.');
       const lock = await client.getMailboxLock(folder);
       try {
+        const generation = uidValidityOf(client);
+        assertUidValidity(client, criteria.uidValidity);
+        if (!generation) throw new MailError('폴더 식별 정보를 확인하지 못했어요.');
         const uids = (await this.searchUids(client, criteria)).sort((a, b) => b - a);
-        if (dryRun) {
-          const sample = await this.fetchSummaries(client, uids.slice(0, clampInt(opts.sampleSize ?? 10, 0, 50)));
+        const count = uids.length;
+        const digest =
+          count <= MAX_BULK ? fingerprint({ ...criteria, folder, uidValidity: generation }, generation, trash, uids) : '';
+        if (dry) {
+          const size = clampInt(opts.sampleSize ?? 10, 1, 50);
+          const sample = await this.fetchSummaries(client, uids.slice(0, size));
+          const oldest = count > size ? (await this.fetchSummaries(client, [uids[count - 1]!]))[0] : undefined;
+          if (sample.length !== Math.min(size, count) || (count > size && !oldest))
+            throw new MailError('조회 중 대상이 변경됐어요. 다시 미리보기 하세요.', 'PREVIEW_CHANGED');
+          const entireFolder = client.mailbox && 'exists' in client.mailbox && client.mailbox.exists === count && count > 0;
+          const previewToken =
+            opts.allowPreviewToken !== false && count && count <= MAX_BULK && this.accessMode === 'full'
+              ? this.signer.sign('preview', { digest, jti: randomId(), exp: nowSeconds() + 300 })
+              : undefined;
           return {
             dryRun: true as const,
             folder,
             trashFolder: trash,
-            matchCount: uids.length,
+            uidValidity: generation,
+            matchCount: count,
             sample,
-            next:
-              uids.length === 0
-                ? '조건에 맞는 메일이 없어요.'
-                : uids.length > MAX_BULK
-                  ? `한 번에 최대 ${MAX_BULK}개까지 옮길 수 있어요. 조건을 좁혀 주세요.`
-                  : `실제로 옮기려면 같은 조건에 dryRun=false, expectedCount=${uids.length}를 넣어 다시 호출하세요.`,
+            oldest,
+            entireFolder,
+            previewToken,
+            expiresIn: previewToken ? 300 : undefined,
+            next: !count
+              ? '일치하는 메일이 없어요.'
+              : count > MAX_BULK
+                ? '1만 개 이하로 조건을 좁혀 주세요.'
+                : !previewToken
+                  ? '휴지통 이동 권한이 꺼져 있어요.'
+                  : (entireFolder ? '폴더 전체가 대상이에요. 전체 이동을 명시적으로 승인받으세요. ' : '') +
+                    '폴더, 조건, 건수, 예시를 보여 주고 사용자 승인 후에만 trash_by_search에 같은 조건, expectedCount와 previewToken을 전달하세요.',
           };
         }
-        if (opts.expectedCount === undefined) {
-          throw new MailError('실행하려면 미리보기에서 확인한 개수를 expectedCount로 넣어 주세요.');
-        }
-        if (uids.length !== opts.expectedCount) {
+        const saved =
+          opts.previewToken &&
+          this.signer.verify<{ jti: string; digest: string; exp: number }>('preview', opts.previewToken);
+        if (
+          !saved ||
+          saved.digest !== digest ||
+          opts.expectedCount !== count ||
+          !count ||
+          count > MAX_BULK ||
+          !this.previews.consume(saved.jti, saved.exp)
+        )
           throw new MailError(
-            `미리보기 이후 조건에 맞는 메일 수가 바뀌었어요 (${opts.expectedCount}개 → ${uids.length}개). 다시 미리보기를 해 주세요.`,
+            '미리보기가 없거나 대상이 바뀌었어요. preview_trash_by_search로 다시 확인하세요.',
+            'PREVIEW_REQUIRED',
           );
-        }
-        if (uids.length > MAX_BULK) throw new MailError(`한 번에 최대 ${MAX_BULK}개까지 옮길 수 있어요.`);
-        const moved = await this.moveLocked(client, uids, trash);
-        return { dryRun: false as const, folder, trashFolder: trash, moved };
+        return {
+          dryRun: false as const,
+          folder,
+          trashFolder: trash,
+          ...(await this.moveLocked(client, folder, trash, uids, [], opts.signal)),
+        };
       } finally {
         lock.release();
       }
-    });
+    };
+    return dry ? this.pool.run(execute) : this.pool.write(execute);
   }
 
-  async setFlags(input: { folder?: string; uids: number[]; read?: boolean; flagged?: boolean; uidValidity?: string }) {
-    if (input.read === undefined && input.flagged === undefined) throw new MailError('read 또는 flagged 중 하나는 지정해야 해요.');
+  async setFlags(input: Target & { read?: boolean; flagged?: boolean }) {
+    this.requireWrite();
+    if (input.read === undefined && input.flagged === undefined)
+      throw new MailError('read 또는 flagged 중 하나는 지정해야 해요.');
     const uids = validateUids(input.uids);
-    return this.pool.run(async (client) => {
+    return this.pool.write(async (client) => {
       const folder = await this.resolveFolder(client, input.folder);
       const lock = await client.getMailboxLock(folder);
       try {
+        if (!input.folder || !input.uidValidity) throw new MailError('원본 폴더와 uidValidity가 필요해요.');
         assertUidValidity(client, input.uidValidity);
         const existing = await this.existingUids(client, uids);
-        const add: string[] = [];
-        const remove: string[] = [];
+        const add: string[] = [],
+          remove: string[] = [];
         if (input.read !== undefined) (input.read ? add : remove).push('\\Seen');
         if (input.flagged !== undefined) (input.flagged ? add : remove).push('\\Flagged');
+        let updated = 0,
+          unknown = 0;
         for (const part of chunk(existing, MOVE_BATCH)) {
+          if (input.signal?.aborted) break;
           const range = compressUids(part);
-          if (add.length) await client.messageFlagsAdd(range, add, { uid: true });
-          if (remove.length) await client.messageFlagsRemove(range, remove, { uid: true });
+          try {
+            if (add.length && !(await client.messageFlagsAdd(range, add, { uid: true }))) throw Error();
+            if (remove.length && !(await client.messageFlagsRemove(range, remove, { uid: true }))) throw Error();
+            const flags = await client.fetchAll(range, { uid: true, flags: true }, { uid: true });
+            const matches = flags.filter(
+              (m) => m.flags && add.every((f) => m.flags!.has(f)) && remove.every((f) => !m.flags!.has(f)),
+            );
+            updated += matches.length;
+            unknown = part.length - matches.length;
+          } catch {
+            unknown = part.length;
+          }
+          if (unknown) break;
         }
-        return { folder, updated: existing.length, notFound: diff(uids, existing) };
+        return { folder, updated, ...outcome(uids.length, updated, unknown, diff(uids, existing)) };
       } finally {
         lock.release();
       }
     });
   }
 
-  private async moveUids(client: ImapLike, from: string, to: string, rawUids: number[], uidValidity?: string) {
-    const uids = validateUids(rawUids);
+  async undoMove(operationId: string, signal?: AbortSignal) {
+    this.requireWrite();
+    const rec = this.receipts.take(operationId);
+    if (!rec) throw new MailError('복구 기록이 만료됐거나 이미 사용됐어요. 폴더를 확인하세요.', 'UNDO_UNAVAILABLE');
+    return this.pool.write(async (client) => {
+      const original = await client.status(rec.from, { uidValidity: true });
+      if (!original || !original.uidValidity || String(original.uidValidity) !== rec.fromValidity)
+        throw new MailError('원래 폴더가 변경되어 복구를 중단했어요.');
+      return this.moveUids(
+        client,
+        rec.to,
+        rec.from,
+        { folder: rec.to, uids: rec.uids, uidValidity: rec.toValidity, signal },
+        true,
+      );
+    });
+  }
+
+  private async moveUids(client: ImapLike, from: string, to: string, input: Target, undo = false) {
+    if (from === to) throw new MailError('같은 폴더로는 옮길 수 없어요.');
+    const uids = validateUids(input.uids);
     const lock = await client.getMailboxLock(from);
     try {
-      assertUidValidity(client, uidValidity);
+      if (!input.folder || !input.uidValidity) throw new MailError('원본 폴더와 uidValidity가 필요해요.');
+      assertUidValidity(client, input.uidValidity);
       const existing = await this.existingUids(client, uids);
-      const moved = await this.moveLocked(client, existing, to);
-      return { from, to, moved, notFound: diff(uids, existing) };
+      if (undo && existing.length !== uids.length) throw new MailError('옮긴 메일 중 일부가 없어 복구를 중단했어요.');
+      return { from, to, ...(await this.moveLocked(client, from, to, existing, diff(uids, existing), input.signal, undo)) };
     } finally {
       lock.release();
     }
   }
 
-  /** 잠금이 걸린 상태에서 UID를 나눠 MOVE (서버가 MOVE를 지원하지 않으면 imapflow가 COPY+삭제로 처리) */
-  private async moveLocked(client: ImapLike, uids: number[], to: string): Promise<number> {
-    let moved = 0;
+  private async moveLocked(
+    client: ImapLike,
+    from: string,
+    to: string,
+    uids: number[],
+    missing: number[],
+    signal?: AbortSignal,
+    undo = false,
+  ) {
+    if (!client.capabilities.has('MOVE') && !client.capabilities.has('UIDPLUS'))
+      throw new MailError('선택한 메일만 안전하게 이동할 수 있는 서버 기능이 없어요.', 'MOVE_UNSUPPORTED');
+    const fromValidity = uidValidityOf(client)!;
+    let moved = 0,
+      unknown = 0,
+      toValidity = '';
+    const mapped: number[] = [];
     for (const part of chunk(uids, MOVE_BATCH)) {
-      const res = await client.messageMove(compressUids(part), to, { uid: true });
-      if (res === false) throw new MailError(`'${to}' 폴더로 옮기지 못했어요.`);
-      moved += part.length;
+      if (signal?.aborted) break;
+      try {
+        const result = await client.messageMove(compressUids(part), to, { uid: true });
+        if (!result || !result.uidMap) {
+          unknown = part.length;
+          break;
+        }
+        const epoch = String(result.uidValidity ?? '');
+        if (mapped.length && toValidity !== epoch) {
+          unknown = part.length;
+          break;
+        }
+        toValidity = epoch;
+        for (const uid of part) {
+          const dest = result.uidMap.get(uid);
+          if (dest) {
+            mapped.push(dest);
+            moved++;
+          } else unknown++;
+        }
+        if (unknown) break;
+      } catch {
+        unknown = part.length;
+        break;
+      }
     }
-    return moved;
+    const canUndo = !undo && !!toValidity && !!fromValidity && moved > 0 && new Set(mapped).size === moved;
+    const id = canUndo ? this.receipts.add({ from, to, fromValidity, toValidity, uids: mapped }) : undefined;
+    return {
+      moved,
+      canUndo,
+      undoExpiresIn: canUndo ? 900 : undefined,
+      ...outcome(uids.length + missing.length, moved, unknown, missing, id),
+    };
   }
 
   /** 실제로 존재하는 UID만 추려요 (없는 UID를 옮겼다고 잘못 보고하지 않도록) */
   private async existingUids(client: ImapLike, uids: number[]): Promise<number[]> {
     if (uids.length === 0) return [];
     const found = await client.search({ uid: compressUids(uids) }, { uid: true });
-    const set = new Set(Array.isArray(found) ? found : []);
+    if (!Array.isArray(found)) throw new MailError('대상 UID 확인에 실패했어요.', 'SEARCH_FAILED');
+    const set = new Set(found);
     return uids.filter((u) => set.has(u));
   }
 }
@@ -400,7 +609,13 @@ export class MailService {
 // ── 순수 함수들 (테스트하기 쉽게 분리) ──────────────────────────
 
 export function buildSearchQuery(c: SearchCriteria): SearchObject {
+  if (c.since && c.until && c.since > c.until) throw new MailError('시작일이 종료일보다 늦어요.');
+  if ([c.folder, c.from, c.to, c.subject, c.text, c.body].some((v) => v !== undefined && !v.trim()))
+    throw new MailError('빈 검색어는 사용할 수 없어요.');
+  if (c.largerThanKb !== undefined && !(c.largerThanKb >= 1 / 1024))
+    throw new MailError('최소 1바이트 이상의 조건을 지정하세요.');
   const q: SearchObject = {};
+  if (c.selectedUids) q.uid = compressUids(validateUids(c.selectedUids));
   if (c.from) q.from = c.from;
   if (c.to) q.to = c.to;
   if (c.subject) q.subject = c.subject;
@@ -429,13 +644,13 @@ function roleOf(f: ListResponse): string | undefined {
 }
 
 function uidValidityOf(client: ImapLike): string | undefined {
-  return client.mailbox ? String(client.mailbox.uidValidity) : undefined;
+  return client.mailbox && client.mailbox.uidValidity ? String(client.mailbox.uidValidity) : undefined;
 }
 
 function assertUidValidity(client: ImapLike, expected?: string) {
   if (expected === undefined) return;
   const actual = uidValidityOf(client);
-  if (actual !== undefined && actual !== expected) {
+  if (actual !== expected) {
     throw new MailError('폴더의 UID 체계가 바뀌었어요. 다시 검색한 뒤 새 UID로 시도해 주세요.');
   }
 }

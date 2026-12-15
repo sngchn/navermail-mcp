@@ -1,6 +1,6 @@
 {
   "name": "navermail-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "네이버 메일을 Claude에서 다루는 원격 MCP 서버 (IMAP, Streamable HTTP, OAuth)",
   "main": "dist/index.js",
   "scripts": {
@@ -11,7 +11,9 @@
     "start": "node dist/index.js",
     "start:stdio": "node dist/stdio.js",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.test.json",
+    "check": "npm run typecheck && npm test && npm run build",
+    "benchmark": "tsx scripts/benchmark.ts"
   },
   "license": "MIT",
   "dependencies": {
@@ -32,7 +34,7 @@
     "naver-mail-mcp-stdio": "dist/stdio.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
   },
   "keywords": [
     "mcp",

@@ -54,7 +54,8 @@ export function chunk<T>(arr: T[], size: number): T[][] {
 export function parseDay(s: string, addDays = 0): Date {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
   if (!m) throw new Error(`날짜는 YYYY-MM-DD 형식이어야 해요: ${s}`);
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + addDays));
-  if (Number.isNaN(d.getTime())) throw new Error(`올바르지 않은 날짜예요: ${s}`);
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) throw new Error(`올바르지 않은 날짜예요: ${s}`);
+  d.setUTCDate(d.getUTCDate() + addDays);
   return d;
 }

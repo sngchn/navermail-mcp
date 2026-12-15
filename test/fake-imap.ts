@@ -66,6 +66,13 @@ const textOf = (m: StoredMessage) => `${m.subject}\n${Object.values(m.parts ?? {
 const addrText = (a: { name?: string; address: string }) => `${a.name ?? ''} ${a.address}`.toLowerCase();
 
 export class FakeImap {
+  capabilities = new Map([
+    ['MOVE', true],
+    ['UIDPLUS', true],
+  ]);
+  async status(path: string) {
+    return { uidValidity: this.state.folders.get(path)?.uidValidity };
+  }
   usable = false;
   mailbox: { path: string; uidValidity: bigint } | false = false;
   private handlers: Record<string, ((...args: unknown[]) => void)[]> = {};
@@ -174,7 +181,15 @@ export class FakeImap {
       seq: m.uid,
       uid: m.uid,
       flags: new Set(m.flags),
-      envelope: { date: m.date, subject: m.subject, from: [m.from], to: m.to ?? [], cc: [], replyTo: [], messageId: `<${m.uid}@fake>` },
+      envelope: {
+        date: m.date,
+        subject: m.subject,
+        from: [m.from],
+        to: m.to ?? [],
+        cc: [],
+        replyTo: [],
+        messageId: `<${m.uid}@fake>`,
+      },
       internalDate: m.date,
       size: m.size ?? 1000,
       bodyStructure: m.bodyStructure ?? { type: 'text/plain', size: 10 },
@@ -218,7 +233,7 @@ export class FakeImap {
       to.messages.set(newUid, { ...m, uid: newUid });
       uidMap.set(uid, newUid);
     }
-    return { path: from.path, destination: dest, uidMap };
+    return { path: from.path, destination: dest, uidValidity: to.uidValidity, uidMap };
   }
 
   async messageFlagsAdd(range: string, flags: string[]) {

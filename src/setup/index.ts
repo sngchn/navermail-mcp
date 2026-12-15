@@ -1,3 +1,4 @@
+import { publicOrigin, accessMode } from '../config.js';
 /**
  * 대화형 설정 안내: npm run setup
  * 질문에 답하면 .env를 대신 채우고, 원하면 Fly.io에 비밀값을 넣고 배포까지 해요.
@@ -21,21 +22,39 @@ import {
   normalizeAppPassword,
   normalizeEmail,
   parseEnv,
-  pickExistingApp,
   readFlyAppName,
   secretsPayload,
-  suggestAppName,
   updateEnv,
 } from './envfile.js';
-import { InputEndedError, ask, askSecret, bold, choose, closePrompt, confirm, cyan, dim, green, red, say, yellow } from './prompt.js';
+import {
+  InputEndedError,
+  ask,
+  askSecret,
+  bold,
+  choose,
+  closePrompt,
+  confirm,
+  cyan,
+  dim,
+  green,
+  red,
+  say,
+  yellow,
+} from './prompt.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const ENV_PATH = join(ROOT, '.env');
 const EXAMPLE_PATH = join(ROOT, '.env.example');
 const FLY_TOML = join(ROOT, 'fly.toml');
 
-/** 원격 서버에 비밀값으로 넣을 키 (DISPLAY_TIMEZONE, PORT는 fly.toml에 있어요) */
+/** 원격 서버에 비밀값으로 넣을 키 (PORT는 fly.toml에 있어요) */
 const SECRET_KEYS = [
+  'DISPLAY_TIMEZONE',
+  'OAUTH_STATE_DIR',
+  'MAIL_ACCESS_MODE',
+  'ALLOWED_ORIGINS',
+  'ACCESS_TOKEN_TTL_SEC',
+  'REFRESH_TOKEN_TTL_SEC',
   'NAVER_EMAIL',
   'NAVER_APP_PASSWORD',
   'PUBLIC_URL',
@@ -83,7 +102,6 @@ function flyLoud(fly: Fly, args: string[], input?: string): boolean {
 
 const flyLoggedIn = (fly: Fly) => flyQuiet(fly, ['auth', 'whoami']).status === 0;
 const flyAppExists = (fly: Fly, app: string) => flyQuiet(fly, ['status', '-a', app]).status === 0;
-const flyApps = (fly: Fly) => namesFromFlyJson(flyQuiet(fly, ['apps', 'list', '--json']).stdout ?? '');
 const flySecretNames = (fly: Fly, app: string) =>
   new Set(namesFromFlyJson(flyQuiet(fly, ['secrets', 'list', '-a', app, '--json']).stdout ?? ''));
 
@@ -128,7 +146,7 @@ function saveEnv(values: Record<string, string | undefined>) {
   } catch {
     // Windows 등 권한 변경이 안 되는 곳은 넘어가요
   }
-  say(green(`✓ ${ENV_PATH} 에 저장했어요 (내 컴퓨터에만 있고 git에는 올라가지 않아요)`));
+  say(green(`✓ ${ENV_PATH} 에 저장했어요 (.env는 git에서 제외돼요)`));
 }
 
 async function waitHealthy(url: string): Promise<boolean> {
@@ -156,7 +174,9 @@ function printConnectorGuide(url: string, { redeploy = false } = {}) {
   }
   say(`  1. Claude → 설정 → 커넥터 → ${bold('커스텀 커넥터 추가')}`);
   say(`  2. 주소: ${cyan(`${url}/mcp`)}`);
-  say(`  3. 연결 화면이 뜨면 ${redeploy ? 'npm run setup에서' : '방금'} 정한 ${bold('연결 비밀번호(OWNER_PASSWORD)')}를 넣어요`);
+  say(
+    `  3. 연결 화면이 뜨면 ${redeploy ? 'npm run setup에서' : '방금'} 정한 ${bold('연결 비밀번호(OWNER_PASSWORD)')}를 넣어요`,
+  );
   say(dim('  ChatGPT도 같은 주소로 커넥터를 추가하면 돼요.'));
   say(dim(`  승인 후에도 연결이 안 되면: ${url} 을 브라우저로 열어 서버 상태를 보고, fly logs 로 로그를 확인해 주세요.`));
 }
@@ -174,7 +194,11 @@ async function deploy(fly: Fly, app: string, url: string | undefined): Promise<b
     say(green(`✓ ${url}/healthz 응답 정상`));
     return true;
   }
-  say(yellow(`! 서버가 아직 응답하지 않아요. 잠시 뒤 ${url}/healthz 를 열어 보거나 ${fly.bin} logs -a ${app} 로 로그를 확인해 주세요.`));
+  say(
+    yellow(
+      `! 서버가 아직 응답하지 않아요. 잠시 뒤 ${url}/healthz 를 열어 보거나 ${fly.bin} logs -a ${app} 로 로그를 확인해 주세요.`,
+    ),
+  );
   return false;
 }
 
@@ -229,9 +253,20 @@ async function setup() {
       ['remote', '원격 서버(Fly.io)에 올려서 Claude 웹·모바일, ChatGPT에서 쓰기'],
       ['local', '내 컴퓨터에서만 쓰기 (Claude Desktop, Claude Code, Cursor)'],
     ],
-    get('PUBLIC_URL') || !existsSync(ENV_PATH) ? 'remote' : 'local',
+    get('PUBLIC_URL') ? 'remote' : 'local',
   );
 
+  say(dim('조회한 메일은 AI 앱으로 전달됩니다. 원격은 Fly에 인증 정보를 저장하며 비용이 발생할 수 있어요.'));
+  const savedAccess = accessMode.safeParse(get('MAIL_ACCESS_MODE'));
+  const permission = await choose(
+    '메일 접근 권한',
+    [
+      ['readonly', '읽기 전용 (추천)'],
+      ['organize', '읽기, 표시 변경 및 일반 폴더 이동'],
+      ['full', '휴지통 이동까지 허용'],
+    ],
+    savedAccess.success ? savedAccess.data : 'readonly',
+  );
   // 원격이면 Fly 상태를 미리 봐 둬요 (이미 있는 비밀값은 Enter로 유지할 수 있게)
   const fly = mode === 'remote' ? findFly() : null;
   const loggedIn = fly ? flyLoggedIn(fly) : false;
@@ -241,7 +276,7 @@ async function setup() {
   say(dim('  먼저 네이버에서 두 가지를 준비해요.'));
   say(dim('  • 네이버 메일 → 환경설정 → POP3/IMAP 설정 → IMAP/SMTP 사용: "사용함"'));
   say(dim('  • 네이버 내정보 → 보안설정 → 2단계 인증 → 애플리케이션 비밀번호 만들기'));
-  say(dim('    (진짜 네이버 비밀번호 대신 이 비밀번호로 접속해요. 지우면 바로 접근이 끊겨요)'));
+  say(dim('    (진짜 네이버 비밀번호 대신 이 비밀번호로 접속해요. 폐기할 때는 실행 중인 서버도 종료하세요)'));
   say();
 
   let email = '';
@@ -252,22 +287,37 @@ async function setup() {
   }
 
   // 원격이면서 Fly에 앱이 이미 있으면, 저장된 비밀값 이름을 읽어 둬요
-  let app: string | undefined;
+  let app = '';
   let flySecrets = new Set<string>();
-  if (mode === 'remote' && fly && loggedIn) {
+  if (mode === 'remote') {
     const tomlApp = readFlyAppName(read(FLY_TOML));
-    app =
-      get('FLY_APP') ?? (tomlApp && tomlApp !== FLY_PLACEHOLDER_APP ? tomlApp : undefined) ?? pickExistingApp(flyApps(fly));
-    if (app && flyAppExists(fly, app)) flySecrets = flySecretNames(fly, app);
+    const suggested =
+      get('FLY_APP') ??
+      (tomlApp && tomlApp !== FLY_PLACEHOLDER_APP ? tomlApp : 'naver-mail-' + randomBytes(4).toString('hex'));
+    do {
+      app = (await ask('Fly 앱 이름 (소문자, 숫자, -)', suggested)).toLowerCase();
+    } while (!isValidFlyAppName(app));
+    if (fly && loggedIn && flyAppExists(fly, app)) flySecrets = flySecretNames(fly, app);
   }
-  const keepHint = (k: string) =>
-    get(k) ? '지금 값 그대로' : flySecrets.has(k) ? 'Fly에 저장된 값 그대로' : undefined;
+  const changedEmail = !!get('NAVER_EMAIL') && email !== get('NAVER_EMAIL');
+  const changedApp = mode === 'remote' && !!get('FLY_APP') && app !== get('FLY_APP');
+  if (
+    changedEmail &&
+    mode === 'remote' &&
+    !(await confirm('계정 변경 시 서명키를 교체하고 기존 OAuth 연결을 해제합니다. 계속할까요?', false))
+  )
+    return;
+  if (changedApp && !(await confirm('대상 앱이 달라요. 현재 계정과 로컬 설정을 이 앱에 사용하시겠어요?', false))) return;
+  const keepHint = (k: string) => (get(k) ? '지금 값 그대로' : flySecrets.has(k) ? 'Fly에 저장된 값 그대로' : undefined);
 
   let appPassword: string | undefined = get('NAVER_APP_PASSWORD');
+  if (changedEmail) appPassword = undefined;
   for (;;) {
-    const input = normalizeAppPassword(await askSecret('애플리케이션 비밀번호', keepHint('NAVER_APP_PASSWORD')));
+    const input = normalizeAppPassword(
+      await askSecret('애플리케이션 비밀번호', changedEmail ? undefined : keepHint('NAVER_APP_PASSWORD')),
+    );
     if (input) appPassword = input;
-    else if (!keepHint('NAVER_APP_PASSWORD')) {
+    else if (changedEmail || !keepHint('NAVER_APP_PASSWORD')) {
       say(yellow('  애플리케이션 비밀번호가 필요해요.'));
       continue;
     }
@@ -285,22 +335,35 @@ async function setup() {
 
   if (mode === 'local') {
     step(3, 4, '저장');
-    saveEnv({ NAVER_EMAIL: email, NAVER_APP_PASSWORD: appPassword, PUBLIC_URL: get('PUBLIC_URL') ?? '' });
+    saveEnv({
+      MAIL_ACCESS_MODE: permission,
+      NAVER_EMAIL: email,
+      NAVER_APP_PASSWORD: appPassword,
+      PUBLIC_URL: get('PUBLIC_URL') ?? '',
+    });
 
     step(4, 4, '앱에 연결');
     const build = await confirm('지금 빌드할까요? (npm run build)', true);
     if (build) {
       const r = spawnSync('npm', ['run', 'build'], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' });
-      if (r.status !== 0) say(red('✗ 빌드가 실패했어요. 위 오류를 확인해 주세요.'));
+      if (r.status !== 0) {
+        say(red('✗ 빌드가 실패했어요. 위 오류를 확인해 주세요.'));
+        process.exitCode = 1;
+        return;
+      }
     }
     const stdioPath = join(ROOT, 'dist', 'stdio.js');
     say();
+    if (!existsSync(stdioPath)) {
+      say(yellow('npm run build 후 설정을 다시 실행하세요.'));
+      return;
+    }
     say(bold('Claude Code에서는 이 한 줄이면 돼요:'));
     say(cyan(`  claude mcp add naver-mail -- node "${stdioPath}"`));
     say();
     say(bold('Claude Desktop은 claude_desktop_config.json의 mcpServers에 넣어요:'));
     say(
-      JSON.stringify({ 'naver-mail': { command: 'node', args: [stdioPath] } }, null, 2)
+      JSON.stringify({ 'naver-mail': { command: process.execPath, args: [stdioPath] } }, null, 2)
         .split('\n')
         .map((l) => `  ${l}`)
         .join('\n'),
@@ -312,21 +375,19 @@ async function setup() {
 
   // 3. 원격 서버
   step(3, 4, '원격 서버 설정');
-  for (;;) {
-    app = (await ask('Fly 앱 이름 (소문자, 숫자, -)', app ?? suggestAppName(email))).toLowerCase();
-    if (isValidFlyAppName(app)) break;
-    say(yellow('  소문자, 숫자, 하이픈(-)만 쓸 수 있어요. 예: myid-naver-mail'));
-  }
-  if (fly && loggedIn && flySecrets.size === 0 && flyAppExists(fly, app)) flySecrets = flySecretNames(fly, app);
-
   const defaultUrl = `https://${app}.fly.dev`;
-  const savedUrl = get('PUBLIC_URL');
+  const savedUrl = changedApp ? undefined : get('PUBLIC_URL');
   let publicUrl = '';
   for (;;) {
-    publicUrl = (await ask('외부 접속 주소', savedUrl?.includes('.fly.dev') && !savedUrl.includes(`//${app}.`) ? defaultUrl : savedUrl ?? defaultUrl))
+    publicUrl = (
+      await ask(
+        '외부 접속 주소',
+        savedUrl?.includes('.fly.dev') && !savedUrl.includes(`//${app}.`) ? defaultUrl : (savedUrl ?? defaultUrl),
+      )
+    )
       .trim()
       .replace(/\/+$/, '');
-    if (/^https:\/\/[^\s/]+/.test(publicUrl)) break;
+    if (publicOrigin(publicUrl)) break;
     say(yellow('  https:// 로 시작하는 주소여야 해요.'));
   }
 
@@ -356,8 +417,8 @@ async function setup() {
   }
 
   // AUTH_SECRET: 이미 있으면 그대로 둬요. 바꾸면 연결된 커넥터를 다시 승인해야 해요
-  let authSecret = get('AUTH_SECRET');
-  if (!authSecret && !flySecrets.has('AUTH_SECRET')) {
+  let authSecret = changedApp || changedEmail ? undefined : get('AUTH_SECRET');
+  if (changedEmail || changedApp || (!authSecret && !flySecrets.has('AUTH_SECRET'))) {
     authSecret = randomBytes(48).toString('base64');
     say(green('  ✓ 토큰 서명용 비밀값(AUTH_SECRET)을 새로 만들었어요'));
   }
@@ -365,19 +426,25 @@ async function setup() {
   // 고정 토큰: Meta Muse처럼 OAuth 없이 요청 헤더로 붙는 앱용 (선택)
   let staticToken = get('MCP_STATIC_TOKEN');
   let newStaticToken = false;
+  if ((changedEmail || changedApp) && (staticToken || flySecrets.has('MCP_STATIC_TOKEN'))) {
+    staticToken = randomBytes(32).toString('base64url');
+    newStaticToken = true;
+    say(yellow('계정 또는 배포 대상이 바뀌어 API 키도 새로 만들었어요.'));
+  }
   if (!staticToken && !flySecrets.has('MCP_STATIC_TOKEN')) {
     say();
     say(dim('  Meta Muse처럼 로그인 화면 없이 API 키(Bearer 헤더)로 붙는 앱도 쓸 수 있어요.'));
     if (await confirm('API 키도 하나 만들까요?', false)) {
       staticToken = randomBytes(32).toString('base64url');
       newStaticToken = true;
-      say(green('  ✓ API 키(MCP_STATIC_TOKEN)를 만들었어요. 배포가 끝나면 한 번 보여 드릴게요'));
+      say(green('  ✓ API 키(MCP_STATIC_TOKEN)를 만들었어요. 배포 후 터미널에서 표시 여부를 선택하세요'));
     }
   }
 
   // 4. 저장과 배포
   step(4, 4, '저장하고 배포하기');
   const toSave: Record<string, string | undefined> = {
+    MAIL_ACCESS_MODE: permission,
     NAVER_EMAIL: email,
     NAVER_APP_PASSWORD: appPassword,
     PUBLIC_URL: publicUrl,
@@ -422,13 +489,15 @@ async function setup() {
     }
   }
 
-  if (!(await confirm('Fly에 설정값을 넣고 배포할까요?', true))) {
-    say(dim(`나중에 npm run deploy 로 배포할 수 있어요. 설정값은 ${fly.bin} secrets import -a ${app} < .env 로 넣어요.`));
+  const merged = parseEnv(read(ENV_PATH));
+  say('적용 키 ' + SECRET_KEYS.filter((k) => merged.get(k)).join(', '));
+  say('원격 유지 키 ' + SECRET_KEYS.filter((k) => !merged.get(k) && flySecrets.has(k)).join(', '));
+  if (!(await confirm(app + '에 설정값을 넣고 배포할까요?', false))) {
+    say(dim(`나중에 npm run setup으로 설정과 배포를 진행하세요.`));
     return;
   }
 
   const secrets: Record<string, string | undefined> = {};
-  const merged = parseEnv(read(ENV_PATH));
   for (const k of SECRET_KEYS) secrets[k] = merged.get(k);
   if (!flyLoud(fly, ['secrets', 'import', '--stage', '-a', app], secretsPayload(secrets))) {
     say(red('✗ 설정값을 Fly에 넣지 못했어요. 위 메시지를 확인해 주세요.'));
@@ -442,10 +511,11 @@ async function setup() {
       say();
       say(bold('API 키로 붙는 앱 (Meta Muse 등)'));
       say(`  주소: ${cyan(`${publicUrl}/mcp`)}`);
-      say(`  헤더: ${cyan(`Authorization: Bearer ${staticToken}`)}`);
+      if (process.stdout.isTTY && (await confirm('이 터미널에 새 API 키를 표시할까요?', false)))
+        say(`  헤더: ${cyan(`Authorization: Bearer ${staticToken}`)}`);
       say(dim('  이 키는 .env에도 저장돼 있어요. 채팅창이 아니라 앱의 비밀값 입력란에 넣어 주세요.'));
     }
-  }
+  } else process.exitCode = 1;
   say();
   say(dim('코드를 업데이트한 뒤에는 git pull 후 npm run deploy 만 하면 돼요.'));
 }

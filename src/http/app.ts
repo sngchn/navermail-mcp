@@ -20,11 +20,16 @@ export function createApp({ config, mail, cimd }: AppOptions) {
   const oauth = createOAuth({ config, cimd });
   const app = new Hono();
 
-  // 브라우저 기반 클라이언트(MCP Inspector 등)를 위한 CORS. 인증은 Bearer 헤더라 쿠키 위험은 없어요
+  const origins = new Set([config.PUBLIC_URL, ...config.ALLOWED_ORIGINS]);
+  app.use('/mcp', async (c, next) => {
+    const origin = c.req.header('origin');
+    if (origin !== undefined && !origins.has(origin)) return c.json({ error: 'invalid_origin' }, 403);
+    await next();
+  });
   app.use(
     '*',
     cors({
-      origin: '*',
+      origin: [...origins],
       allowHeaders: ['authorization', 'content-type', 'mcp-protocol-version', 'mcp-session-id', 'last-event-id'],
       exposeHeaders: ['www-authenticate', 'mcp-session-id'],
     }),
@@ -59,11 +64,9 @@ export function createApp({ config, mail, cimd }: AppOptions) {
   app.all('/mcp', async (c) => {
     const header = c.req.header('authorization') ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    const authorized =
-      token !== '' &&
-      ((config.MCP_STATIC_TOKEN !== undefined && safeEqual(token, config.MCP_STATIC_TOKEN)) ||
-        oauth.verifyAccessToken(token) !== null);
-
+    const fixed = !!token && !!config.MCP_STATIC_TOKEN && safeEqual(token, config.MCP_STATIC_TOKEN);
+    const grant = !fixed && token ? oauth.verifyAccessToken(token) : null;
+    const authorized = fixed || grant;
     if (!authorized) {
       if (token) console.error(`[mcp] 토큰 거부: ${oauth.explainToken(token)}`);
       // 401 + resource_metadata 안내가 있어야 Claude·ChatGPT가 OAuth 로그인을 시작해요
@@ -71,8 +74,9 @@ export function createApp({ config, mail, cimd }: AppOptions) {
       return c.json({ error: token ? 'invalid_token' : 'unauthorized' }, 401);
     }
 
+    if (c.req.method !== 'POST') return c.body(null, 405, { Allow: 'POST' });
     // 무상태(stateless) 모드: 요청마다 가벼운 MCP 서버를 만들고, IMAP 연결은 MailService가 계속 재사용해요
-    const server = createMcpServer(mail);
+    const server = createMcpServer(mail, fixed ? config.MAIL_ACCESS_MODE : (grant?.mode ?? 'readonly'));
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

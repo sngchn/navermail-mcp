@@ -10,6 +10,7 @@ export interface AttachmentInfo {
 export interface BodyPlan {
   /** 본문으로 내려받을 파트 번호와 형식 */
   textPart?: { part: string; html: boolean };
+  fallbackHtml?: string;
   attachments: AttachmentInfo[];
 }
 
@@ -25,7 +26,7 @@ export function planBody(root: MessageStructureObject | undefined): BodyPlan {
 
   const walk = (node: MessageStructureObject, isRoot: boolean) => {
     const type = (node.type || '').toLowerCase();
-    if (node.childNodes?.length) {
+    if (node.childNodes?.length && !type.startsWith('message/') && node.disposition?.toLowerCase() !== 'attachment') {
       for (const child of node.childNodes) walk(child, false);
       return;
     }
@@ -33,7 +34,7 @@ export function planBody(root: MessageStructureObject | undefined): BodyPlan {
     const part = node.part ?? (isRoot ? '1' : '');
     if (!part) return;
     const filename = node.dispositionParameters?.filename ?? node.parameters?.name;
-    const isAttachment = node.disposition?.toLowerCase() === 'attachment' || (filename && !type.startsWith('text/'));
+    const isAttachment = node.disposition?.toLowerCase() === 'attachment' || !!filename;
     if (isAttachment || (!type.startsWith('text/') && type !== '')) {
       if (type.startsWith('multipart/')) return;
       attachments.push({
@@ -50,12 +51,27 @@ export function planBody(root: MessageStructureObject | undefined): BodyPlan {
 
   if (root) walk(root, true);
   const textPart = plain ? { part: plain, html: false } : html ? { part: html, html: true } : undefined;
-  return { textPart, attachments };
+  return { textPart, attachments, fallbackHtml: plain ? html : undefined };
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
-  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', middot: '·', hellip: '…',
-  mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', copy: '©', reg: '®', trade: '™',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  middot: '·',
+  hellip: '…',
+  mdash: '—',
+  ndash: '–',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  copy: '©',
+  reg: '®',
+  trade: '™',
 };
 
 export function decodeEntities(s: string): string {

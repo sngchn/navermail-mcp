@@ -1,3 +1,4 @@
+import { get } from 'node:https';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 
@@ -44,7 +45,9 @@ export function isPrivateAddress(ip: string): boolean {
   if (isIP(ip) === 4) {
     const [a, b] = ip.split('.').map(Number) as [number, number];
     return (
-      a === 10 || a === 127 || a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a === 0 ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
       (a === 192 && b === 168) ||
@@ -53,32 +56,37 @@ export function isPrivateAddress(ip: string): boolean {
     );
   }
   const v6 = ip.toLowerCase();
-  if (v6.startsWith('::ffff:')) return isPrivateAddress(v6.slice(7));
-  return v6 === '::1' || v6 === '::' || v6.startsWith('fc') || v6.startsWith('fd') || v6.startsWith('fe80');
+  if (v6.startsWith('::ffff:')) return isIP(v6.slice(7)) !== 4 || isPrivateAddress(v6.slice(7));
+  return isIP(ip) !== 6 || !/^[23]/.test(v6) || v6.startsWith('2001:db8:');
 }
 
 export class CimdResolver {
   private readonly cache = new Map<string, { at: number; meta: ClientMetadata }>();
 
   constructor(
-    private readonly fetcher: Fetcher = fetch,
+    private readonly fetcher?: Fetcher,
     private readonly resolveHost: (host: string) => Promise<string[]> = async (h) =>
       (await lookup(h, { all: true })).map((r) => r.address),
   ) {}
 
   async resolve(clientId: string): Promise<ClientMetadata> {
+    if (!isCimdClientId(clientId)) throw new Error('client_id 형식 오류');
     const hit = this.cache.get(clientId);
     if (hit && Date.now() - hit.at < CACHE_MS) return hit.meta;
 
     try {
       const meta = await this.fetchMetadata(clientId);
+      if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(clientId, { at: Date.now(), meta });
       return meta;
     } catch (err) {
       const known = KNOWN_CLIENTS[clientId];
       if (known) {
         // 클라이언트 쪽 CDN이 서버 요청을 막는 건 흔해서(403) 오류가 아니라 안내로 남기고, 한동안 다시 묻지 않아요
-        console.log(`[cimd] ${known.client_name ?? clientId} 메타데이터를 직접 받지 못해 내장 사본을 써요 (${(err as Error).message}). 연결에는 문제없어요.`);
+        console.log(
+          `[cimd] ${known.client_name ?? clientId} 메타데이터를 직접 받지 못해 내장 사본을 써요. 연결에는 문제없어요.`,
+        );
+        if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value!);
         this.cache.set(clientId, { at: Date.now(), meta: known });
         return known;
       }
@@ -87,10 +95,9 @@ export class CimdResolver {
   }
 
   private async fetchMetadata(clientId: string): Promise<ClientMetadata> {
-
     const url = new URL(clientId);
     const host = url.hostname.replace(/^\[|\]$/g, '');
-    if (isIP(host) || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    if (url.port || isIP(host) || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
       throw new Error('client_id 주소가 허용되지 않아요');
     }
     const addresses = await this.resolveHost(host);
@@ -98,17 +105,53 @@ export class CimdResolver {
       throw new Error('client_id 주소가 사설망을 가리켜요');
     }
 
-    const res = await this.fetcher(clientId, {
-      headers: { accept: 'application/json', 'user-agent': 'navermail-mcp (+https://github.com/sngchn/navermail-mcp)' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`client metadata 요청 실패 (${res.status})`);
-    const text = await readLimited(res, MAX_BYTES);
+    const headers = { accept: 'application/json', 'user-agent': 'navermail-mcp (+https://github.com/sngchn/navermail-mcp)' };
+    const signal = AbortSignal.timeout(TIMEOUT_MS);
+    let text: string;
+    if (this.fetcher) {
+      const res = await this.fetcher(clientId, { headers, signal, redirect: 'error' });
+      if (!res.ok) throw new Error('client metadata 요청 실패');
+      text = await readLimited(res, MAX_BYTES);
+    } else {
+      // Connect only to a checked address. Keep TLS SNI and certificate verification on the original host.
+      const ip = addresses.find((a) => isIP(a) === 4) ?? addresses[0]!;
+      text = await new Promise<string>((resolve, reject) => {
+        get(
+          {
+            hostname: ip,
+            servername: host,
+            agent: false,
+            headers: { ...headers, host },
+            path: url.pathname + url.search,
+            signal,
+          },
+          (res) => {
+            if (res.statusCode !== 200) {
+              res.destroy();
+              reject(new Error('client metadata 요청 실패'));
+              return;
+            }
+            const chunks: Buffer[] = [];
+            let bytes = 0;
+            res.on('error', reject);
+            res.on('data', (chunk: Buffer) => {
+              bytes += chunk.length;
+              if (bytes > MAX_BYTES) res.destroy(new Error('client metadata 크기 초과'));
+              else chunks.push(chunk);
+            });
+            res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+          },
+        ).on('error', reject);
+      });
+    }
     const doc = JSON.parse(text) as Partial<ClientMetadata>;
 
     if (doc.client_id !== clientId) throw new Error('client metadata의 client_id가 주소와 달라요');
-    if (!Array.isArray(doc.redirect_uris) || doc.redirect_uris.length === 0 || !doc.redirect_uris.every((r) => typeof r === 'string')) {
+    if (
+      !Array.isArray(doc.redirect_uris) ||
+      doc.redirect_uris.length === 0 ||
+      !doc.redirect_uris.every((r) => typeof r === 'string')
+    ) {
       throw new Error('client metadata에 redirect_uris가 없어요');
     }
     return {

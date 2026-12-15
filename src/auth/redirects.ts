@@ -33,7 +33,8 @@ export function classifyRedirect(uri: string, extraTrusted: string[] = []): Redi
   }
   if (url.protocol !== 'https:') {
     // 데스크톱 앱의 커스텀 스킴(cursor:// 등)은 허용하되 신뢰 목록 밖으로 취급
-    return /^[a-z][a-z0-9+.-]*:$/i.test(url.protocol) && !['javascript:', 'data:', 'file:', 'vbscript:'].includes(url.protocol)
+    return /^[a-z][a-z0-9+.-]*:$/i.test(url.protocol) &&
+      !['javascript:', 'data:', 'file:', 'vbscript:'].includes(url.protocol)
       ? 'untrusted'
       : 'invalid';
   }
@@ -60,7 +61,15 @@ export function redirectMatches(registered: string[], requested: string): boolea
   return registered.some((r) => {
     try {
       const u = new URL(r);
-      return u.protocol === 'http:' && u.hostname === req.hostname && u.pathname === req.pathname;
+      return (
+        u.protocol === 'http:' &&
+        u.hostname === req.hostname &&
+        u.pathname === req.pathname &&
+        u.search === req.search &&
+        !u.username &&
+        !u.password &&
+        !u.hash
+      );
     } catch {
       return false;
     }
