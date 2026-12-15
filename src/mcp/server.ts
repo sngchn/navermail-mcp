@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { MAX_BULK, MailError, type MailService } from '../mail/service.js';
 import { MailAuthError } from '../mail/pool.js';
 
-export const SERVER_INFO = { name: 'naver-mail-mcp', version: '0.2.0' };
+export const SERVER_INFO = { name: 'naver-mail-mcp', version: '0.3.0' };
 
 const INSTRUCTIONS = `네이버 메일함(IMAP)을 다루는 도구예요.
 - UID는 폴더마다 따로 매겨져요. 메일을 옮기거나 표시할 때는 검색 결과의 folder, UID, uidValidity를 함께 넘기세요.

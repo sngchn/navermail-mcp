@@ -8,10 +8,11 @@ import { publicOrigin, accessMode } from '../config.js';
  */
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { remoteFile, savePrivate } from './personal.js';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ImapFlow } from 'imapflow';
+import { checkInbox } from './inbox.js';
 import {
   FLY_PLACEHOLDER_APP,
   checkOwnerPassword,
@@ -43,7 +44,8 @@ import {
 } from './prompt.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const ENV_PATH = join(ROOT, '.env');
+const personal = process.argv.includes('--personal');
+const ENV_PATH = personal ? remoteFile : join(ROOT, '.env');
 const EXAMPLE_PATH = join(ROOT, '.env.example');
 const FLY_TOML = join(ROOT, 'fly.toml');
 
@@ -87,12 +89,13 @@ function findFly(): Fly | null {
 }
 
 function flyQuiet(fly: Fly, args: string[]) {
-  return spawnSync(fly.bin, args, { encoding: 'utf8' });
+  return spawnSync(fly.bin, args, { cwd: ROOT, encoding: 'utf8' });
 }
 
 function flyLoud(fly: Fly, args: string[], input?: string): boolean {
   say(dim(`$ ${fly.bin} ${args.join(' ')}`));
   const r = spawnSync(fly.bin, args, {
+    cwd: ROOT,
     stdio: input === undefined ? 'inherit' : ['pipe', 'inherit', 'inherit'],
     input,
     encoding: 'utf8',
@@ -105,48 +108,12 @@ const flyAppExists = (fly: Fly, app: string) => flyQuiet(fly, ['status', '-a', a
 const flySecretNames = (fly: Fly, app: string) =>
   new Set(namesFromFlyJson(flyQuiet(fly, ['secrets', 'list', '-a', app, '--json']).stdout ?? ''));
 
-// ── 네이버 로그인 확인 ─────────────────────────────
-
-async function testNaverLogin(email: string, pass: string): Promise<string | null> {
-  const client = new ImapFlow({
-    host: 'imap.naver.com',
-    port: 993,
-    secure: true,
-    auth: { user: email, pass },
-    logger: false,
-    connectionTimeout: 15_000,
-    greetingTimeout: 10_000,
-  });
-  client.on('error', () => undefined);
-  try {
-    await client.connect();
-    await client.logout().catch(() => undefined);
-    return null;
-  } catch (err) {
-    const e = err as { authenticationFailed?: boolean; code?: string };
-    if (e.authenticationFailed) {
-      return '로그인이 거절됐어요. 애플리케이션 비밀번호가 맞는지, 네이버 메일 환경설정에서 IMAP을 "사용함"으로 켰는지 확인해 주세요.';
-    }
-    if (e.code && ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET'].includes(e.code)) {
-      return `네이버 메일 서버에 연결하지 못했어요 (${e.code}). 인터넷 연결을 확인해 주세요.`;
-    }
-    return '로그인을 확인하지 못했어요. 값은 저장해 두고 나중에 다시 확인해도 돼요.';
-  } finally {
-    client.close();
-  }
-}
-
 // ── 저장 ───────────────────────────────────────────
 
 function saveEnv(values: Record<string, string | undefined>) {
   const base = existsSync(ENV_PATH) ? read(ENV_PATH) : read(EXAMPLE_PATH);
-  writeFileSync(ENV_PATH, updateEnv(base, values), { mode: 0o600 });
-  try {
-    chmodSync(ENV_PATH, 0o600);
-  } catch {
-    // Windows 등 권한 변경이 안 되는 곳은 넘어가요
-  }
-  say(green(`✓ ${ENV_PATH} 에 저장했어요 (.env는 git에서 제외돼요)`));
+  savePrivate(ENV_PATH, updateEnv(base, values));
+  say(green(`✓ ${ENV_PATH}에 저장했습니다.`));
 }
 
 async function waitHealthy(url: string): Promise<boolean> {
@@ -174,9 +141,7 @@ function printConnectorGuide(url: string, { redeploy = false } = {}) {
   }
   say(`  1. Claude → 설정 → 커넥터 → ${bold('커스텀 커넥터 추가')}`);
   say(`  2. 주소: ${cyan(`${url}/mcp`)}`);
-  say(
-    `  3. 연결 화면이 뜨면 ${redeploy ? 'npm run setup에서' : '방금'} 정한 ${bold('연결 비밀번호(OWNER_PASSWORD)')}를 넣어요`,
-  );
+  say(`  3. 연결 화면이 뜨면 ${redeploy ? '이전 설정에서' : '방금'} 정한 ${bold('연결 비밀번호(OWNER_PASSWORD)')}를 넣어요`);
   say(dim('  ChatGPT도 같은 주소로 커넥터를 추가하면 돼요.'));
   say(dim(`  승인 후에도 연결이 안 되면: ${url} 을 브라우저로 열어 서버 상태를 보고, fly logs 로 로그를 확인해 주세요.`));
 }
@@ -184,7 +149,7 @@ function printConnectorGuide(url: string, { redeploy = false } = {}) {
 async function deploy(fly: Fly, app: string, url: string | undefined): Promise<boolean> {
   say();
   if (!flyLoud(fly, ['deploy', '-a', app])) {
-    say(red('✗ 배포가 실패했어요. 위 로그를 확인한 뒤 npm run deploy 로 다시 해 볼 수 있어요.'));
+    say(red('✗ 배포에 실패했습니다. 위 로그를 확인하고 다시 시도하세요.'));
     say(dim(`  로그 보기: ${fly.bin} logs -a ${app}`));
     return false;
   }
@@ -209,7 +174,7 @@ async function deployOnly() {
   const tomlApp = readFlyAppName(read(FLY_TOML));
   const app = env.get('FLY_APP') ?? (tomlApp !== FLY_PLACEHOLDER_APP ? tomlApp : undefined);
   if (!app) {
-    say(yellow('배포할 앱 이름을 모르겠어요. 먼저 npm run setup 을 실행해 주세요.'));
+    say(yellow('배포할 앱 이름이 없습니다. 먼저 원격 설정을 진행하세요.'));
     process.exitCode = 1;
     return;
   }
@@ -241,20 +206,22 @@ async function setup() {
 
   say();
   say(bold('네이버 메일 MCP 설정 안내'));
-  say(dim('질문에 답하면 .env를 대신 채워 드려요. 괄호 [ ] 안의 값은 Enter만 눌러도 그대로 써요.'));
+  say(dim('설정 저장 위치 ' + ENV_PATH));
   say(dim('언제든 Ctrl+C로 멈출 수 있어요.'));
-  if (existsSync(ENV_PATH)) say(dim(`기존 .env를 찾았어요. 지금 값이 기본값으로 나와요.`));
+  if (existsSync(ENV_PATH)) say(dim('기존 설정을 찾았습니다. Enter를 누르면 현재 값을 유지합니다.'));
 
   // 1. 어디서 쓸지
   step(1, 4, '어디서 쓸지 고르기');
-  const mode = await choose(
-    '어디에서 쓸 건가요?',
-    [
-      ['remote', '원격 서버(Fly.io)에 올려서 Claude 웹·모바일, ChatGPT에서 쓰기'],
-      ['local', '내 컴퓨터에서만 쓰기 (Claude Desktop, Claude Code, Cursor)'],
-    ],
-    get('PUBLIC_URL') ? 'remote' : 'local',
-  );
+  const mode = personal
+    ? 'remote'
+    : await choose(
+        '어디에서 쓸 건가요?',
+        [
+          ['remote', '원격 서버(Fly.io)에 올려서 Claude 웹·모바일, ChatGPT에서 쓰기'],
+          ['local', '내 컴퓨터에서만 쓰기 (Claude Desktop, Claude Code, Cursor)'],
+        ],
+        get('PUBLIC_URL') ? 'remote' : 'local',
+      );
 
   say(dim('조회한 메일은 AI 앱으로 전달됩니다. 원격은 Fly에 인증 정보를 저장하며 비용이 발생할 수 있어요.'));
   const savedAccess = accessMode.safeParse(get('MAIL_ACCESS_MODE'));
@@ -271,6 +238,12 @@ async function setup() {
   const fly = mode === 'remote' ? findFly() : null;
   const loggedIn = fly ? flyLoggedIn(fly) : false;
 
+  if (personal && !loggedIn) {
+    if (!fly) say('먼저 Fly CLI를 설치하세요. https://fly.io/docs/flyctl/install/');
+    say('fly auth login 후 설치 명령을 다시 실행하세요.');
+    process.exitCode = 1;
+    return;
+  }
   // 2. 네이버 메일
   step(2, 4, '네이버 메일 연결');
   say(dim('  먼저 네이버에서 두 가지를 준비해요.'));
@@ -324,13 +297,17 @@ async function setup() {
     if (!appPassword) break; // Fly에 있는 값을 그대로 쓰는 경우라 여기서는 확인할 수 없어요
     if (!(await confirm('지금 네이버에 로그인해서 맞는지 확인해 볼까요?', true))) break;
     say(dim('  확인하는 중...'));
-    const problem = await testNaverLogin(email, appPassword);
-    if (!problem) {
-      say(green('  ✓ 로그인 성공'));
+    const result = await checkInbox(email, appPassword);
+    if (result.ok) {
+      say(green('  ✓ 로그인 성공 · 받은메일함 ' + result.count + '통'));
+      if (result.title && (await confirm('최근 메일 제목 한 건을 여기에 표시할까요?', false))) say(result.title);
       break;
     }
-    say(red(`  ✗ ${problem}`));
-    if (!(await confirm('다시 입력할까요?', true))) break;
+    say(red(result.message));
+    if (!(await confirm('다시 입력할까요?', true))) {
+      process.exitCode = 1;
+      return;
+    }
   }
 
   if (mode === 'local') {
@@ -469,13 +446,17 @@ async function setup() {
     say(yellow('Fly CLI(fly 명령)를 찾지 못해서 배포는 여기까지예요.'));
     say(`  1. 설치: ${cyan('brew install flyctl')} ${dim('또는 https://fly.io/docs/flyctl/install/')}`);
     say(`  2. 로그인: ${cyan('fly auth login')}`);
-    say(`  3. 다시 실행: ${cyan('npm run setup')} ${dim('(입력한 값은 저장돼 있어서 Enter만 누르면 돼요)')}`);
+    say(
+      `  3. 다시 실행: ${cyan(personal ? '설치 명령' : 'npm run setup')} ${dim('(입력한 값은 저장돼 있어서 Enter만 누르면 돼요)')}`,
+    );
     return;
   }
   if (!loggedIn) {
     say();
     say(yellow('Fly에 로그인돼 있지 않아요.'));
-    say(`  ${cyan('fly auth login')} 으로 로그인한 뒤 ${cyan('npm run setup')} 을 다시 실행해 주세요.`);
+    say(
+      `  ${cyan('fly auth login')} 으로 로그인한 뒤 ${cyan(personal ? '설치 명령' : 'npm run setup')} 을 다시 실행해 주세요.`,
+    );
     say(dim('  입력한 값은 저장돼 있어서 Enter만 누르면 돼요.'));
     return;
   }
@@ -484,7 +465,7 @@ async function setup() {
   if (!flyAppExists(fly, app)) {
     if (!(await confirm(`Fly에 ${app} 앱이 없어요. 새로 만들까요?`, true))) return;
     if (!flyLoud(fly, ['apps', 'create', app])) {
-      say(red('✗ 앱을 만들지 못했어요. 이름이 이미 쓰이고 있다면 다른 이름으로 npm run setup 을 다시 실행해 주세요.'));
+      say(red('✗ 앱을 만들지 못했어요. 이름이 이미 쓰이고 있다면 다른 이름으로 설치 명령을 다시 실행해 주세요.'));
       return;
     }
   }
@@ -493,7 +474,7 @@ async function setup() {
   say('적용 키 ' + SECRET_KEYS.filter((k) => merged.get(k)).join(', '));
   say('원격 유지 키 ' + SECRET_KEYS.filter((k) => !merged.get(k) && flySecrets.has(k)).join(', '));
   if (!(await confirm(app + '에 설정값을 넣고 배포할까요?', false))) {
-    say(dim(`나중에 npm run setup으로 설정과 배포를 진행하세요.`));
+    say(dim('나중에 설치 명령을 다시 실행해 배포할 수 있습니다.'));
     return;
   }
 
@@ -513,11 +494,17 @@ async function setup() {
       say(`  주소: ${cyan(`${publicUrl}/mcp`)}`);
       if (process.stdout.isTTY && (await confirm('이 터미널에 새 API 키를 표시할까요?', false)))
         say(`  헤더: ${cyan(`Authorization: Bearer ${staticToken}`)}`);
-      say(dim('  이 키는 .env에도 저장돼 있어요. 채팅창이 아니라 앱의 비밀값 입력란에 넣어 주세요.'));
+      say(dim('  이 키는 ' + ENV_PATH + '에 저장됩니다. 앱의 비밀값 입력란에 넣어 주세요.'));
     }
   } else process.exitCode = 1;
   say();
-  say(dim('코드를 업데이트한 뒤에는 git pull 후 npm run deploy 만 하면 돼요.'));
+  say(
+    dim(
+      personal
+        ? '업데이트하려면 새 버전 설치 명령 끝에 deploy를 추가하세요.'
+        : '코드를 업데이트한 뒤에는 git pull 후 npm run deploy 만 하면 돼요.',
+    ),
+  );
 }
 
 try {

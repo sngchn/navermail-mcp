@@ -1,7 +1,7 @@
 {
   "name": "navermail-mcp",
-  "version": "0.2.0",
-  "description": "네이버 메일을 Claude에서 다루는 원격 MCP 서버 (IMAP, Streamable HTTP, OAuth)",
+  "version": "0.3.0",
+  "description": "개인 AI 비서에서 네이버 메일을 검색하고 정리하는 MCP 서버",
   "main": "dist/index.js",
   "scripts": {
     "setup": "tsx src/setup/index.ts",
@@ -13,7 +13,8 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.test.json",
     "check": "npm run typecheck && npm test && npm run build",
-    "benchmark": "tsx scripts/benchmark.ts"
+    "benchmark": "tsx scripts/benchmark.ts",
+    "pack:cli": "node scripts/pack-cli.mjs"
   },
   "license": "MIT",
   "dependencies": {
@@ -46,5 +47,6 @@
     "type": "git",
     "url": "git+https://github.com/sngchn/navermail-mcp.git"
   },
-  "homepage": "https://github.com/sngchn/navermail-mcp#readme"
+  "homepage": "https://github.com/sngchn/navermail-mcp#readme",
+  "private": true
 }

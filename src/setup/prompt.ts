@@ -14,7 +14,7 @@ export const cyan = paint('36');
 export const say = (s = '') => out.write(`${s}\n`);
 
 function onCancel(): never {
-  out.write(`\n${yellow('설정을 멈췄어요. 저장하기 전이었다면 .env는 그대로예요.')}\n`);
+  out.write(`\n${yellow('설정을 중단했습니다.')}\n`);
   process.exit(130);
 }
 

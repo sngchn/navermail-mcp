@@ -10,8 +10,25 @@ import { loadDotEnv } from './env.js';
 import { createMailService } from './mail/factory.js';
 import { createMcpServer } from './mcp/server.js';
 
-loadDotEnv();
-const { mail, pool } = createMailService(loadImapConfig());
+import { readFileSync } from 'node:fs';
+import { parseEnv } from './setup/envfile.js';
+import { localFile } from './setup/personal.js';
+
+function config() {
+  if (!process.argv.includes('--personal')) {
+    loadDotEnv();
+    return loadImapConfig();
+  }
+  const saved = parseEnv(readFileSync(localFile, 'utf8'));
+  return loadImapConfig({
+    NAVER_EMAIL: saved.get('NAVER_EMAIL'),
+    NAVER_APP_PASSWORD: saved.get('NAVER_APP_PASSWORD'),
+    MAIL_ACCESS_MODE: saved.get('MAIL_ACCESS_MODE'),
+    DISPLAY_TIMEZONE: saved.get('DISPLAY_TIMEZONE'),
+    TRASH_FOLDER: saved.get('TRASH_FOLDER'),
+  });
+}
+const { mail, pool } = createMailService(config());
 const server = createMcpServer(mail);
 await server.connect(new StdioServerTransport());
 console.error('naver-mail-mcp (stdio) 준비 완료');
