@@ -26,8 +26,6 @@
   </tr>
 </table>
 
-<p align="center"><sub>예시 대화입니다. 메일과 이름은 지어낸 내용이에요.</sub></p>
-
 - 메일 검색, 읽기, 별표, 읽음 표시, 폴더 이동, 휴지통 이동
 - 원격 MCP를 지원하는 앱이면 연결됩니다. Claude와 Claude Duet, ChatGPT dots는 로그인(OAuth)으로, Meta Muse는 API 키로 붙고, Cursor 같은 로컬 앱은 stdio로 붙습니다
 - 내 서버에 내 애플리케이션 비밀번호로 띄워 쓰는 1인용 서버. 비밀번호를 남에게 맡기지 않습니다
